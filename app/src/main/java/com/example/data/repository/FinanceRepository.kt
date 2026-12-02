@@ -1,0 +1,437 @@
+package com.example.data.repository
+
+import com.example.data.local.CancelledTiffinLogEntity
+import com.example.data.local.CustomRuleEntity
+import com.example.data.local.DatabaseSeeder
+import com.example.data.local.DhamuDatabase
+import com.example.data.local.ExpenseDefinitionEntity
+import com.example.data.local.ExpenseOccurrenceEntity
+import com.example.data.local.ExtraBudgetActionEntity
+import com.example.data.local.ExtraExpenseEntity
+import com.example.data.local.FinancialRuleSetEntity
+import com.example.data.local.IncomeEntryEntity
+import com.example.data.local.IncomeSourceEntity
+import com.example.data.local.MonthlySnapshotEntity
+import com.example.data.local.NotificationConfigEntity
+import com.example.data.local.SettingsDataStore
+import com.example.data.local.WalletBalanceEntity
+import com.example.domain.engine.FinancialRuleEngine
+import com.example.domain.engine.RuleValidationResult
+import com.example.domain.model.DateUtils
+import com.example.domain.model.ExpenseStatus
+import com.example.domain.model.RuleScope
+import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
+
+class FinanceRepository(
+    private val db: DhamuDatabase,
+    private val settingsDataStore: SettingsDataStore? = null
+) {
+    val allRuleSets: Flow<List<FinancialRuleSetEntity>> = db.ruleSetDao().observeAllRuleSets()
+    val customRules: Flow<List<CustomRuleEntity>> = db.customRuleDao().observeAll()
+    val incomeSources: Flow<List<IncomeSourceEntity>> = db.incomeDao().observeSources()
+    val allIncomeEntries: Flow<List<IncomeEntryEntity>> = db.incomeDao().observeAllEntries()
+    val allCancelledLogs: Flow<List<CancelledTiffinLogEntity>> = db.incomeDao().observeAllCancelledLogs()
+    val expenseDefinitions: Flow<List<ExpenseDefinitionEntity>> = db.expenseDao().observeDefinitions()
+    val allExpenseOccurrences: Flow<List<ExpenseOccurrenceEntity>> = db.expenseDao().observeAllOccurrences()
+    val allExtraExpenses: Flow<List<ExtraExpenseEntity>> = db.extraExpenseDao().observeAllExtraExpenses()
+    val allExtraActions: Flow<List<ExtraBudgetActionEntity>> = db.extraExpenseDao().observeAllActions()
+    val allSnapshots: Flow<List<MonthlySnapshotEntity>> = db.snapshotDao().observeAllSnapshots()
+    val notificationConfigs: Flow<List<NotificationConfigEntity>> = db.notificationAndWalletDao().observeNotificationConfigs()
+    val walletBalance: Flow<WalletBalanceEntity?> = db.notificationAndWalletDao().observeWalletBalance()
+
+    fun observeIncomeEntriesForMonth(monthKey: String): Flow<List<IncomeEntryEntity>> =
+        db.incomeDao().observeEntriesForMonth(monthKey)
+
+    fun observeCancelledLogsForMonth(monthKey: String): Flow<List<CancelledTiffinLogEntity>> =
+        db.incomeDao().observeCancelledLogsForMonth(monthKey)
+
+    fun observeExpensesForMonth(monthKey: String): Flow<List<ExpenseOccurrenceEntity>> =
+        db.expenseDao().observeOccurrencesForMonth(monthKey)
+
+    fun observeExtraExpensesForMonth(monthKey: String): Flow<List<ExtraExpenseEntity>> =
+        db.extraExpenseDao().observeExtraExpensesForMonth(monthKey)
+
+    fun observeSnapshot(monthKey: String): Flow<MonthlySnapshotEntity?> =
+        db.snapshotDao().observeSnapshot(monthKey)
+
+    suspend fun ensureSeeded() {
+        DatabaseSeeder.seedInitialDataIfEmpty(db, settingsDataStore)
+    }
+
+    /**
+     * Ensures income & expense occurrences exist for [monthKey] if it hasn't been populated yet,
+     * and computes/updates the monthly snapshot using the applicable rule version.
+     */
+    suspend fun ensureAndRecalculateMonth(monthKey: String, forceRecalculateLocked: Boolean = false) {
+        ensureSeeded()
+        val ruleSet = resolveRuleSetForMonth(monthKey)
+        val customRulesList = db.customRuleDao().getAll()
+
+        // Generate missing income entries for active sources without duplicating
+        val existingIncome = db.incomeDao().getEntriesForMonth(monthKey)
+        if (existingIncome.isEmpty()) {
+            val sources = db.incomeDao().getSources()
+            sources.filter { it.isActive }.forEach { src ->
+                val generated = FinancialRuleEngine.generateIncomeEntriesForMonth(src, monthKey, ruleSet)
+                generated.forEach { entry ->
+                    db.incomeDao().insertEntryIgnore(entry)
+                }
+            }
+        }
+
+        // Generate missing expense occurrences for active definitions without duplicating
+        val defs = db.expenseDao().getDefinitions()
+        defs.filter { !it.isPaused }.forEach { def ->
+            val generated = FinancialRuleEngine.generateExpenseOccurrencesForMonth(def, monthKey)
+            generated.forEach { occ ->
+                db.expenseDao().insertOccurrenceIgnore(occ)
+            }
+        }
+
+        recalculateSnapshotInternal(monthKey, ruleSet, customRulesList, forceRecalculateLocked)
+    }
+
+    suspend fun resolveRuleSetForMonth(monthKey: String): FinancialRuleSetEntity {
+        val existingSnapshot = db.snapshotDao().getSnapshot(monthKey)
+        if (existingSnapshot != null && existingSnapshot.isLocked) {
+            db.ruleSetDao().getByVersion(existingSnapshot.appliedRuleVersion)?.let { return it }
+        }
+        val allSets = db.ruleSetDao().getAllRuleSets()
+        val matching = allSets.firstOrNull {
+            FinancialRuleEngine.isRuleApplicableToMonth(it.effectiveFromMonth, it.applyScope, monthKey)
+        }
+        return matching ?: db.ruleSetDao().getActiveRuleSet() ?: FinancialRuleSetEntity(
+            versionNumber = 1,
+            effectiveFromMonth = "2026-12",
+            applyScope = RuleScope.ALL_MONTHS.name,
+            createdAtIso = DateUtils.toIso(LocalDate.now())
+        )
+    }
+
+    suspend fun recalculateSnapshot(monthKey: String, forceRecalculate: Boolean = true) {
+        val ruleSet = resolveRuleSetForMonth(monthKey)
+        val custom = db.customRuleDao().getAll()
+        recalculateSnapshotInternal(monthKey, ruleSet, custom, forceRecalculate)
+    }
+
+    private suspend fun recalculateSnapshotInternal(
+        monthKey: String,
+        ruleSet: FinancialRuleSetEntity,
+        customRulesList: List<CustomRuleEntity>,
+        forceRecalculateLocked: Boolean
+    ) {
+        val existingSnapshot = db.snapshotDao().getSnapshot(monthKey)
+        if (existingSnapshot != null && existingSnapshot.isLocked && !forceRecalculateLocked) {
+            return
+        }
+
+        val incomes = db.incomeDao().getEntriesForMonth(monthKey)
+        val expenses = db.expenseDao().getOccurrencesForMonth(monthKey)
+        val extraExpenses = db.extraExpenseDao().getExtraExpensesForMonth(monthKey)
+        val extraActions = db.extraExpenseDao().getActionsForMonth(monthKey)
+        val prevSnapshot = db.snapshotDao().getSnapshot(
+            DateUtils.monthKey(DateUtils.parseMonthKey(monthKey).minusMonths(1))
+        )
+
+        val totalExpectedIncome = incomes.filter { it.status != "CANCELLED" }.sumOf {
+            if (it.isOverride && it.actualReceivedAmount != null) it.actualReceivedAmount else it.expectedAmount
+        }
+        val totalActualReceived = incomes.sumOf { it.actualReceivedAmount ?: 0.0 }
+        val activeExpenses = expenses.filter { it.status != ExpenseStatus.CANCELLED.name }
+        val totalExpenses = activeExpenses.sumOf { it.amountDue }
+        val paidExpenses = activeExpenses.sumOf { it.amountPaid }
+        val pendingExpenses = (totalExpenses - paidExpenses).coerceAtLeast(0.0)
+        val cancelledLogsCount = db.incomeDao().getCancelledLogsForMonth(monthKey).sumOf { it.cancelledCount }
+        val entryCancelledCount = incomes.sumOf { it.cancelledTiffins }
+        val totalCancelled = maxOf(entryCancelledCount, cancelledLogsCount)
+
+        val calc = FinancialRuleEngine.calculateSavings(
+            totalIncome = totalExpectedIncome,
+            totalExpenses = totalExpenses,
+            ruleSet = ruleSet,
+            customRules = customRulesList,
+            monthKey = monthKey,
+            cancelledTiffins = totalCancelled
+        )
+
+        val manualToSavings = extraActions.filter { it.actionType == "TRANSFER_TO_SAVINGS" }.sumOf { it.amount }
+        val manualCarryForwardOut = extraActions.filter { it.actionType == "CARRY_FORWARD_NEXT_MONTH" }.sumOf { it.amount }
+        val carriedIn = prevSnapshot?.carriedForwardExtraOut ?: 0.0
+        val actualExtraSpent = extraExpenses.sumOf { it.amount }
+
+        val effectiveAllocatedExtra = (calc.allocatedExtraBudget + carriedIn - manualToSavings - manualCarryForwardOut)
+            .coerceAtLeast(0.0)
+        val effectiveFinalSavings = calc.finalSavings + manualToSavings
+        val effectiveProtected = minOf(calc.protectedReserve, effectiveAllocatedExtra)
+        val effectiveFreelySpendable = (effectiveAllocatedExtra - effectiveProtected).coerceAtLeast(0.0)
+
+        val (periodStart, periodEnd) = DateUtils.financialPeriodForMonth(monthKey)
+        db.snapshotDao().insertOrReplaceSnapshot(
+            MonthlySnapshotEntity(
+                monthKey = monthKey,
+                periodStartIso = DateUtils.toIso(periodStart),
+                periodEndIso = DateUtils.toIso(periodEnd),
+                expectedIncome = totalExpectedIncome,
+                actualReceivedIncome = totalActualReceived,
+                totalExpenses = totalExpenses,
+                paidExpenses = paidExpenses,
+                pendingExpenses = pendingExpenses,
+                cancelledTiffins = totalCancelled,
+                remainingBalance = calc.remainingBalance,
+                deficitAmount = calc.deficitAmount,
+                basicSavings = calc.basicSavings,
+                adjustmentTransferToSavings = calc.adjustmentTransferToSavings,
+                overflowTransferToSavings = calc.overflowTransferToSavings,
+                manualTransferToSavings = manualToSavings,
+                finalSavings = effectiveFinalSavings,
+                allocatedExtraBudget = effectiveAllocatedExtra,
+                actualExtraSpending = actualExtraSpent,
+                protectedReserve = effectiveProtected,
+                freelySpendableBudget = effectiveFreelySpendable,
+                carriedForwardExtraIn = carriedIn,
+                carriedForwardExtraOut = manualCarryForwardOut,
+                appliedRuleVersion = ruleSet.versionNumber,
+                isLocked = existingSnapshot?.isLocked ?: false,
+                updatedAtIso = DateUtils.toIso(LocalDate.now())
+            )
+        )
+    }
+
+    // ---- Income Operations ----
+
+    suspend fun saveIncomeSource(source: IncomeSourceEntity, currentMonthKey: String): Long {
+        val id = db.incomeDao().insertSource(source)
+        val saved = source.copy(id = id)
+        if (saved.isActive) {
+            val ruleSet = resolveRuleSetForMonth(currentMonthKey)
+            val generated = FinancialRuleEngine.generateIncomeEntriesForMonth(saved, currentMonthKey, ruleSet)
+            generated.forEach { db.incomeDao().insertEntryIgnore(it) }
+        }
+        recalculateSnapshot(currentMonthKey)
+        return id
+    }
+
+    suspend fun deleteIncomeSource(sourceId: Long, currentMonthKey: String) {
+        db.incomeDao().deleteEntriesForSourceAndMonth(sourceId, currentMonthKey)
+        db.incomeDao().deleteSourceById(sourceId)
+        recalculateSnapshot(currentMonthKey)
+    }
+
+    suspend fun saveIncomeEntry(entry: IncomeEntryEntity) {
+        db.incomeDao().insertOrReplaceEntry(entry)
+        recalculateSnapshot(entry.monthKey)
+    }
+
+    suspend fun updateIncomeEntry(entry: IncomeEntryEntity) {
+        db.incomeDao().updateEntry(entry)
+        recalculateSnapshot(entry.monthKey)
+    }
+
+    suspend fun deleteIncomeEntry(entry: IncomeEntryEntity) {
+        db.incomeDao().deleteEntryById(entry.id)
+        recalculateSnapshot(entry.monthKey)
+    }
+
+    suspend fun updateCancelledTiffinsForMonth(monthKey: String, newTotalCancelled: Int) {
+        val ruleSet = resolveRuleSetForMonth(monthKey)
+        val entries = db.incomeDao().getEntriesForMonth(monthKey)
+            .filter { it.payableTiffins > 0 }
+        if (entries.isNotEmpty()) {
+            val c1 = kotlin.math.floor(newTotalCancelled / 2.0).toInt()
+            val c2 = newTotalCancelled - c1
+            entries.forEachIndexed { idx, entry ->
+                val cancelled = if (entries.size == 1) newTotalCancelled else if (idx == 0) c1 else c2
+                val newAmt = FinancialRuleEngine.calculateTiffinIncome(
+                    payableTiffins = entry.payableTiffins,
+                    cancelledTiffins = cancelled,
+                    tiffinPrice = ruleSet.tiffinPrice,
+                    additionalIncome = entry.additionalIncome
+                )
+                db.incomeDao().updateEntry(
+                    entry.copy(
+                        cancelledTiffins = cancelled,
+                        expectedAmount = newAmt
+                    )
+                )
+            }
+        }
+        recalculateSnapshot(monthKey)
+    }
+
+    suspend fun addCancelledTiffinDateLog(log: CancelledTiffinLogEntity) {
+        db.incomeDao().insertCancelledLog(log)
+        val totalLogs = db.incomeDao().getCancelledLogsForMonth(log.monthKey).sumOf { it.cancelledCount }
+        val currentEntryTotal = db.incomeDao().getEntriesForMonth(log.monthKey).sumOf { it.cancelledTiffins }
+        if (totalLogs > currentEntryTotal) {
+            updateCancelledTiffinsForMonth(log.monthKey, totalLogs)
+        } else {
+            recalculateSnapshot(log.monthKey)
+        }
+    }
+
+    suspend fun deleteCancelledTiffinDateLog(log: CancelledTiffinLogEntity) {
+        db.incomeDao().deleteCancelledLogById(log.id)
+        recalculateSnapshot(log.monthKey)
+    }
+
+    // ---- Expense Operations ----
+
+    suspend fun saveExpenseDefinition(def: ExpenseDefinitionEntity, currentMonthKey: String): Long {
+        val id = db.expenseDao().insertDefinition(def)
+        val saved = def.copy(id = id)
+        db.expenseDao().deletePendingForDefinition(id)
+        if (!saved.isPaused) {
+            val occs = FinancialRuleEngine.generateExpenseOccurrencesForMonth(saved, currentMonthKey)
+            occs.forEach { db.expenseDao().insertOccurrenceIgnore(it) }
+        }
+        recalculateSnapshot(currentMonthKey)
+        return id
+    }
+
+    suspend fun togglePauseExpenseDefinition(def: ExpenseDefinitionEntity, currentMonthKey: String) {
+        val updated = def.copy(isPaused = !def.isPaused)
+        db.expenseDao().updateDefinition(updated)
+        if (updated.isPaused) {
+            db.expenseDao().deletePendingForDefinition(updated.id)
+        } else {
+            val occs = FinancialRuleEngine.generateExpenseOccurrencesForMonth(updated, currentMonthKey)
+            occs.forEach { db.expenseDao().insertOccurrenceIgnore(it) }
+        }
+        recalculateSnapshot(currentMonthKey)
+    }
+
+    suspend fun deleteExpenseDefinition(defId: Long, currentMonthKey: String) {
+        db.expenseDao().deletePendingForDefinition(defId)
+        db.expenseDao().deleteDefinitionById(defId)
+        recalculateSnapshot(currentMonthKey)
+    }
+
+    suspend fun updateExpenseOccurrence(occ: ExpenseOccurrenceEntity) {
+        db.expenseDao().updateOccurrence(occ)
+        recalculateSnapshot(occ.monthKey)
+    }
+
+    suspend fun deleteExpenseOccurrence(occ: ExpenseOccurrenceEntity) {
+        db.expenseDao().deleteOccurrenceById(occ.id)
+        recalculateSnapshot(occ.monthKey)
+    }
+
+    suspend fun carryForwardUnpaidExpenses(fromMonthKey: String, toMonthKey: String) {
+        val unpaid = db.expenseDao().getOccurrencesForMonth(fromMonthKey).filter {
+            it.status in listOf(ExpenseStatus.PENDING.name, ExpenseStatus.PARTIAL.name, ExpenseStatus.OVERDUE.name)
+        }
+        unpaid.forEach { occ ->
+            val remainingDue = (occ.amountDue - occ.amountPaid).coerceAtLeast(0.0)
+            if (remainingDue > 0.0) {
+                db.expenseDao().updateOccurrence(
+                    occ.copy(
+                        monthKey = toMonthKey,
+                        amountDue = remainingDue,
+                        amountPaid = 0.0,
+                        isCarriedForward = true,
+                        status = ExpenseStatus.OVERDUE.name
+                    )
+                )
+            }
+        }
+        recalculateSnapshot(fromMonthKey)
+        recalculateSnapshot(toMonthKey)
+    }
+
+    // ---- Extra Expenses & Budget Actions ----
+
+    suspend fun addExtraExpense(item: ExtraExpenseEntity) {
+        db.extraExpenseDao().insertExtraExpense(item)
+        recalculateSnapshot(item.monthKey)
+    }
+
+    suspend fun deleteExtraExpense(item: ExtraExpenseEntity) {
+        db.extraExpenseDao().deleteExtraExpenseById(item.id)
+        recalculateSnapshot(item.monthKey)
+    }
+
+    suspend fun recordExtraBudgetAction(action: ExtraBudgetActionEntity) {
+        db.extraExpenseDao().insertAction(action)
+        recalculateSnapshot(action.monthKey)
+    }
+
+    // ---- Rules & Settings Operations ----
+
+    suspend fun saveNewRuleSetVersion(
+        newRuleSet: FinancialRuleSetEntity,
+        recalculateHistoricalReports: Boolean
+    ): RuleValidationResult {
+        val validation = FinancialRuleEngine.validateRuleSet(newRuleSet)
+        if (!validation.isValid) return validation
+
+        val maxVer = db.ruleSetDao().getAllRuleSets().maxOfOrNull { it.versionNumber } ?: 0
+        db.ruleSetDao().deactivateAll()
+        val versioned = newRuleSet.copy(
+            id = 0,
+            versionNumber = maxVer + 1,
+            createdAtIso = DateUtils.toIso(LocalDate.now()),
+            isActive = true
+        )
+        db.ruleSetDao().insertRuleSet(versioned)
+
+        val snapshots = db.snapshotDao().getAllSnapshots()
+        snapshots.forEach { snap ->
+            val shouldRecalc = when (versioned.applyScope) {
+                RuleScope.ALL_MONTHS.name -> recalculateHistoricalReports || !snap.isLocked
+                RuleScope.SELECTED_MONTH.name -> snap.monthKey == versioned.effectiveFromMonth
+                else -> snap.monthKey >= versioned.effectiveFromMonth
+            }
+            if (shouldRecalc) {
+                val custom = db.customRuleDao().getAll()
+                recalculateSnapshotInternal(snap.monthKey, versioned, custom, forceRecalculateLocked = recalculateHistoricalReports)
+            }
+        }
+        return validation
+    }
+
+    suspend fun activateRuleSetVersion(ruleSet: FinancialRuleSetEntity, recalculateCurrentMonth: String? = null) {
+        db.ruleSetDao().deactivateAll()
+        db.ruleSetDao().updateRuleSet(ruleSet.copy(isActive = true))
+        if (recalculateCurrentMonth != null) {
+            recalculateSnapshot(recalculateCurrentMonth, forceRecalculate = true)
+        }
+    }
+
+    suspend fun saveCustomRule(rule: CustomRuleEntity, allExisting: List<CustomRuleEntity>, currentMonthKey: String): RuleValidationResult {
+        val candidateList = allExisting.filter { it.id != rule.id } + rule
+        val validation = FinancialRuleEngine.validateCustomRules(candidateList)
+        if (!validation.isValid) return validation
+        db.customRuleDao().insert(rule)
+        recalculateSnapshot(currentMonthKey, forceRecalculate = false)
+        return validation
+    }
+
+    suspend fun deleteCustomRule(ruleId: Long, currentMonthKey: String) {
+        db.customRuleDao().deleteById(ruleId)
+        recalculateSnapshot(currentMonthKey, forceRecalculate = false)
+    }
+
+    suspend fun toggleLockMonth(monthKey: String) {
+        val snap = db.snapshotDao().getSnapshot(monthKey) ?: return
+        db.snapshotDao().insertOrReplaceSnapshot(snap.copy(isLocked = !snap.isLocked))
+    }
+
+    // ---- Wallet & Notifications ----
+
+    suspend fun updateWalletBalance(openingBalance: Double, adjustment: Double, note: String) {
+        db.notificationAndWalletDao().insertOrReplaceWallet(
+            WalletBalanceEntity(
+                id = 1,
+                openingCashBalance = openingBalance,
+                currentCashAdjustment = adjustment,
+                note = note,
+                updatedAtIso = DateUtils.toIso(LocalDate.now())
+            )
+        )
+    }
+
+    suspend fun updateNotificationConfig(config: NotificationConfigEntity) {
+        db.notificationAndWalletDao().insertOrReplaceConfig(config)
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Dhamu Budget",
+  "description": "Offline-first personal finance, rule-driven savings engine, Gujarati PDF reports, and budget manager (મારો હિસાબ).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
