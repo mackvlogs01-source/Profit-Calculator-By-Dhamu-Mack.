@@ -23,13 +23,16 @@ import com.example.domain.model.DateUtils
 import com.example.domain.model.ExpectedPaymentFrequency
 import com.example.domain.model.ExpectedPaymentStatus
 import com.example.domain.model.ExpectedPaymentType
+import com.example.domain.model.ExpenseCategories
 import com.example.domain.model.ExpenseStatus
+import com.example.domain.model.ExpenseType
 import com.example.domain.model.IstClockUtils
 import com.example.domain.model.RuleScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
+import java.time.YearMonth
 
 class FinanceRepository(
     private val db: DhamuDatabase,
@@ -78,33 +81,94 @@ class FinanceRepository(
         ensureSeeded()
         monthMutex.withLock {
             db.withTransaction {
-                val ruleSet = resolveRuleSetForMonth(monthKey)
-                val customRulesList = db.customRuleDao().getAll()
-
-                // Generate missing income entries for active sources without duplicating
-                val existingIncome = db.incomeDao().getEntriesForMonth(monthKey)
-                if (existingIncome.isEmpty()) {
-                    val sources = db.incomeDao().getSources()
-                    sources.filter { it.isActive }.forEach { src ->
-                        val generated = FinancialRuleEngine.generateIncomeEntriesForMonth(src, monthKey, ruleSet)
-                        generated.forEach { entry ->
-                            db.incomeDao().insertEntryIgnore(entry)
-                        }
-                    }
-                }
-
-                // Generate missing expense occurrences for active definitions without duplicating
-                val defs = db.expenseDao().getDefinitions()
-                defs.filter { !it.isPaused }.forEach { def ->
-                    val generated = FinancialRuleEngine.generateExpenseOccurrencesForMonth(def, monthKey)
-                    generated.forEach { occ ->
-                        db.expenseDao().insertOccurrenceIgnore(occ)
-                    }
-                }
-
-                recalculateSnapshotInternal(monthKey, ruleSet, customRulesList, forceRecalculateLocked)
+                ensureAndRecalculateMonthInternal(monthKey, forceRecalculateLocked)
             }
         }
+    }
+
+    suspend fun syncScheduleAndRecalculateUnlocked() {
+        ensureSeeded()
+        monthMutex.withLock {
+            db.withTransaction {
+                val todayIso = DateUtils.toIso(IstClockUtils.todayIst())
+                db.expenseDao().deleteCanteenDefinitions()
+                db.expenseDao().deletePendingCanteenFuture(todayIso)
+
+                val allMonths = (db.snapshotDao().getAllSnapshots().map { it.monthKey } + listOf("2026-12", "2027-01"))
+                    .distinct()
+                    .sorted()
+                allMonths.forEach { mk ->
+                    val existingSnap = db.snapshotDao().getSnapshot(mk)
+                    if (existingSnap == null || !existingSnap.isLocked) {
+                        ensureAndRecalculateMonthInternal(mk, forceRecalculateLocked = false)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureAndRecalculateMonthInternal(monthKey: String, forceRecalculateLocked: Boolean) {
+        val ruleSet = resolveRuleSetForMonth(monthKey)
+        val customRulesList = db.customRuleDao().getAll()
+        val sources = db.incomeDao().getSources()
+
+        // Generate missing income entries for active sources without duplicating,
+        // and sync unreceived tiffin cycle entries off legacy 7th dates to 17th & 27th
+        val existingIncome = db.incomeDao().getEntriesForMonth(monthKey)
+        if (existingIncome.isEmpty()) {
+            sources.filter { it.isActive }.forEach { src ->
+                val generated = FinancialRuleEngine.generateIncomeEntriesForMonth(src, monthKey, ruleSet)
+                generated.forEach { entry ->
+                    db.incomeDao().insertEntryIgnore(entry)
+                }
+            }
+        } else {
+            val ym = DateUtils.parseMonthKey(monthKey)
+            val sourcesById = sources.associateBy { it.id }
+            existingIncome.forEach { entry ->
+                if (entry.payableTiffins > 0 &&
+                    entry.status != "RECEIVED" &&
+                    entry.status != "CANCELLED" &&
+                    !entry.isOverride &&
+                    entry.expectedDateIso.endsWith("-07")
+                ) {
+                    val src = sourcesById[entry.sourceId]
+                    val rawD1 = if (src != null && src.isTiffinBased && src.paymentDay1 != 7 && src.paymentDay2 != 7) {
+                        src.paymentDay1
+                    } else ruleSet.paymentDay1
+                    val rawD2 = if (src != null && src.isTiffinBased && src.paymentDay1 != 7 && src.paymentDay2 != 7) {
+                        src.paymentDay2
+                    } else ruleSet.paymentDay2
+                    val sortedDays = listOf(
+                        rawD1.coerceIn(1, ym.lengthOfMonth()),
+                        rawD2.coerceIn(1, ym.lengthOfMonth())
+                    ).sorted()
+                    val targetDay = if (entry.dedupKey.endsWith("_1") || entry.sourceName.contains("Payment 1")) {
+                        sortedDays[0]
+                    } else {
+                        sortedDays[1]
+                    }
+                    val targetIso = DateUtils.toIso(ym.atDay(targetDay))
+                    if (targetIso != entry.expectedDateIso) {
+                        db.incomeDao().updateEntry(entry.copy(expectedDateIso = targetIso))
+                    }
+                }
+            }
+        }
+
+        // Generate missing expense occurrences for active non-Canteen definitions without duplicating
+        val defs = db.expenseDao().getDefinitions()
+        defs.filter {
+            !it.isPaused &&
+                !(it.expenseType == ExpenseType.RECURRING.name && ExpenseCategories.isBlockedCanteen(it.name, it.category))
+        }.forEach { def ->
+            val generated = FinancialRuleEngine.generateExpenseOccurrencesForMonth(def, monthKey)
+            generated.forEach { occ ->
+                db.expenseDao().insertOccurrenceIgnore(occ)
+            }
+        }
+
+        recalculateSnapshotInternal(monthKey, ruleSet, customRulesList, forceRecalculateLocked)
     }
 
     suspend fun resolveRuleSetForMonth(monthKey: String): FinancialRuleSetEntity {
@@ -297,6 +361,11 @@ class FinanceRepository(
     // ---- Expense Operations ----
 
     suspend fun saveExpenseDefinition(def: ExpenseDefinitionEntity, currentMonthKey: String): Long {
+        if (def.expenseType == ExpenseType.RECURRING.name &&
+            ExpenseCategories.isBlockedCanteen(def.name, def.category)
+        ) {
+            return -1L
+        }
         val id = db.expenseDao().insertDefinition(def)
         val saved = def.copy(id = id)
         db.expenseDao().deletePendingForDefinition(id)
@@ -459,6 +528,28 @@ class FinanceRepository(
     suspend fun saveExpectedPayment(item: ExpectedPaymentEntity): Long {
         return monthMutex.withLock {
             db.withTransaction {
+                val trimmedName = item.personOrName.trim()
+                val targetDate = item.expectedDateIso.trim()
+                if (trimmedName.isBlank() || item.amount <= 0.0) {
+                    return@withTransaction -1L
+                }
+                val dupActive = db.expectedPaymentDao().findDuplicateActive(
+                    type = item.paymentType,
+                    name = trimmedName,
+                    dateIso = targetDate,
+                    excludeId = item.id
+                )
+                val dupExact = db.expectedPaymentDao().findExactDuplicate(
+                    type = item.paymentType,
+                    name = trimmedName,
+                    dateIso = targetDate,
+                    amount = item.amount,
+                    excludeId = item.id
+                )
+                if (dupActive != null || dupExact != null) {
+                    return@withTransaction -1L
+                }
+
                 val clampedPaid = item.paidAmount.coerceIn(0.0, item.amount.coerceAtLeast(0.0))
                 val derivedStatus = when {
                     item.amount > 0.0 && (item.amount - clampedPaid) <= 0.01 -> ExpectedPaymentStatus.COMPLETED.name
@@ -466,12 +557,13 @@ class FinanceRepository(
                     else -> ExpectedPaymentStatus.PENDING.name
                 }
                 val normalized = item.copy(
-                    personOrName = item.personOrName.trim(),
+                    personOrName = trimmedName,
                     amount = item.amount.coerceAtLeast(0.0),
                     paidAmount = clampedPaid,
+                    expectedDateIso = targetDate,
                     status = derivedStatus,
                     customIntervalDays = item.customIntervalDays.coerceAtLeast(1),
-                    monthKey = item.expectedDateIso.take(7)
+                    monthKey = targetDate.take(7)
                 )
                 db.expectedPaymentDao().insertOrReplace(normalized)
             }
@@ -486,16 +578,26 @@ class FinanceRepository(
         }
     }
 
-    suspend fun rescheduleExpectedPayment(id: Long, newDateIso: String) {
-        monthMutex.withLock {
+    suspend fun rescheduleExpectedPayment(id: Long, newDateIso: String): Boolean {
+        return monthMutex.withLock {
             db.withTransaction {
-                val existing = db.expectedPaymentDao().getById(id) ?: return@withTransaction
+                val existing = db.expectedPaymentDao().getById(id) ?: return@withTransaction false
+                val dup = db.expectedPaymentDao().findDuplicateActive(
+                    type = existing.paymentType,
+                    name = existing.personOrName,
+                    dateIso = newDateIso,
+                    excludeId = existing.id
+                )
+                if (dup != null) {
+                    return@withTransaction false
+                }
                 db.expectedPaymentDao().update(
                     existing.copy(
                         expectedDateIso = newDateIso,
                         monthKey = newDateIso.take(7)
                     )
                 )
+                true
             }
         }
     }

@@ -98,7 +98,7 @@ fun RulesAndSettingsScreen(
 
     // Live calculation preview using current selected month's income & expenses
     val previewIncome = state.currentSnapshot?.expectedIncome ?: 4850.0
-    val previewExpenses = state.currentSnapshot?.totalExpenses ?: 4225.0
+    val previewExpenses = state.currentSnapshot?.totalExpenses ?: 3625.0
     val previewValidation = FinancialRuleEngine.validateRuleSet(draft)
     val livePreview = remember(draft, previewIncome, previewExpenses, state.customRules) {
         FinancialRuleEngine.calculateSavings(

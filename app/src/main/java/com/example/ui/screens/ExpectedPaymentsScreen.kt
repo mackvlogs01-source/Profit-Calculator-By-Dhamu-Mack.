@@ -239,6 +239,7 @@ fun ExpectedPaymentsScreen(
         ExpectedPaymentFormDialog(
             initialItem = editingItem,
             language = language,
+            existingExpectedPayments = state.expectedPayments,
             onSave = {
                 onSaveExpectedPayment(it)
                 showFormFor = null

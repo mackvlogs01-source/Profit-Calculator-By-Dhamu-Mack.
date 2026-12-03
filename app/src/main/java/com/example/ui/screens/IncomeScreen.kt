@@ -586,8 +586,8 @@ fun IncomeManagerScreen(
                                 tiffinsPerDay = tiffinsPerDay.toIntOrNull() ?: 2,
                                 maxPayableDaysPerPayment = maxDays.toIntOrNull() ?: 15,
                                 additionalFixedIncomePerPayment = addFixed.toDoubleOrNull() ?: 400.0,
-                                paymentDay1 = payDay1.toIntOrNull()?.coerceIn(1, 31) ?: 7,
-                                paymentDay2 = payDay2.toIntOrNull()?.coerceIn(1, 31) ?: 17,
+                                paymentDay1 = payDay1.toIntOrNull()?.coerceIn(1, 31) ?: 17,
+                                paymentDay2 = payDay2.toIntOrNull()?.coerceIn(1, 31) ?: 27,
                                 intervalDays = intervalDays.toIntOrNull()?.coerceAtLeast(1) ?: 30,
                                 startDateIso = sDate,
                                 endDateIso = eDate

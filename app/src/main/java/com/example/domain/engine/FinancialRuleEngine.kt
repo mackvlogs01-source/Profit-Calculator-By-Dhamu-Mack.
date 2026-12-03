@@ -489,6 +489,11 @@ object FinancialRuleEngine {
         monthKey: String
     ): List<ExpenseOccurrenceEntity> {
         if (definition.isPaused) return emptyList()
+        if (definition.expenseType == ExpenseType.RECURRING.name &&
+            com.example.domain.model.ExpenseCategories.isBlockedCanteen(definition.name, definition.category)
+        ) {
+            return emptyList()
+        }
         val (periodStart, periodEnd) = DateUtils.financialPeriodForMonth(monthKey)
         val defStart = DateUtils.parseDisplayOrIso(definition.startDateIso) ?: return emptyList()
         val defEnd = definition.endDateIso?.let { DateUtils.parseDisplayOrIso(it) } ?: LocalDate.MAX
@@ -600,15 +605,24 @@ object FinancialRuleEngine {
             val c2 = totalCancelled - c1
 
             val tiffinsPerPayment = ruleSet.maxPayableDaysPerPayment * ruleSet.tiffinsPerDay
-            val day1 = ruleSet.paymentDay1.coerceIn(1, ym.lengthOfMonth())
-            val day2 = ruleSet.paymentDay2.coerceIn(1, ym.lengthOfMonth())
+            val rawDay1 = if (source.isTiffinBased && source.paymentDay1 != 7 && source.paymentDay2 != 7) {
+                source.paymentDay1
+            } else {
+                ruleSet.paymentDay1
+            }
+            val rawDay2 = if (source.isTiffinBased && source.paymentDay1 != 7 && source.paymentDay2 != 7) {
+                source.paymentDay2
+            } else {
+                ruleSet.paymentDay2
+            }
+            val sortedDays = listOf(
+                rawDay1.coerceIn(1, ym.lengthOfMonth()),
+                rawDay2.coerceIn(1, ym.lengthOfMonth())
+            ).sorted()
 
-            // Payment 1 occurs on paymentDay2 (17th) for the 1st half, or paymentDay1 (7th) of next month for 2nd half
-            // Specifically matching Dec 2026 & Jan 2027 cadence:
-            // Payment 1 expected on 17th of current month; Payment 2 expected on 7th of next month (attributed to current monthKey!)
-            val p1Date = ym.atDay(maxOf(day1, day2))
-            val nextYm = ym.plusMonths(1)
-            val p2Date = nextYm.atDay(minOf(day1, day2).coerceIn(1, nextYm.lengthOfMonth()))
+            // Both recurring payments happen within the current financial month (e.g., 17th & 27th)
+            val p1Date = ym.atDay(sortedDays[0])
+            val p2Date = ym.atDay(sortedDays[1])
 
             val amt1 = calculateTiffinIncome(tiffinsPerPayment, c1, ruleSet.tiffinPrice, ruleSet.additionalIncomePerPayment)
             val amt2 = calculateTiffinIncome(tiffinsPerPayment, c2, ruleSet.tiffinPrice, ruleSet.additionalIncomePerPayment)
@@ -625,7 +639,7 @@ object FinancialRuleEngine {
                     additionalIncome = ruleSet.additionalIncomePerPayment,
                     expectedAmount = amt1,
                     status = "EXPECTED",
-                    notes = "Cycle 1 (${ruleSet.maxPayableDaysPerPayment} days × ${ruleSet.tiffinsPerDay} tiffins)",
+                    notes = "Cycle 1 (${ruleSet.maxPayableDaysPerPayment} days × ${ruleSet.tiffinsPerDay} tiffins • ${sortedDays[0]}th)",
                     dedupKey = "inc_${source.id}_${monthKey}_1"
                 ),
                 IncomeEntryEntity(
@@ -639,7 +653,7 @@ object FinancialRuleEngine {
                     additionalIncome = ruleSet.additionalIncomePerPayment,
                     expectedAmount = amt2,
                     status = "EXPECTED",
-                    notes = "Cycle 2 (received next month ${DateUtils.formatDisplay(p2Date)}, attributed to $monthKey)",
+                    notes = "Cycle 2 (${ruleSet.maxPayableDaysPerPayment} days × ${ruleSet.tiffinsPerDay} tiffins • ${sortedDays[1]}th)",
                     dedupKey = "inc_${source.id}_${monthKey}_2"
                 )
             )

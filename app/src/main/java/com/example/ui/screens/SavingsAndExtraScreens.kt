@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +53,7 @@ import com.example.data.local.ExtraExpenseEntity
 import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
+import com.example.domain.model.ExpenseCategories
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.components.MonthlyBarComparisonChart
@@ -386,6 +389,15 @@ fun ExtraExpenseManagerScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") })
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ExpenseCategories.DEFAULT_CATEGORIES) { cat ->
+                            FilterChip(
+                                selected = category.equals(cat, ignoreCase = true),
+                                onClick = { category = cat },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
                     OutlinedTextField(value = dateTxt, onValueChange = { dateTxt = it }, label = { Text("Date (DD-MM-YYYY)") })
                     OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") })
                 }

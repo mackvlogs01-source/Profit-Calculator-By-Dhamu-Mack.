@@ -47,13 +47,13 @@ object DatabaseSeeder {
                     effectiveFromMonth = "2026-12",
                     applyScope = RuleScope.ALL_MONTHS.name,
                     createdAtIso = "2026-12-02",
-                    note = "Initial default rules (Tiffin ₹75×2, 50% savings, ₹150 protected reserve)",
+                    note = "Initial default rules (Tiffin ₹75×2, 17th & 27th, 50% savings, ₹150 protected reserve)",
                     tiffinPrice = 75.0,
                     tiffinsPerDay = 2,
                     maxPayableDaysPerPayment = 15,
                     additionalIncomePerPayment = 400.0,
-                    paymentDay1 = 7,
-                    paymentDay2 = 17,
+                    paymentDay1 = 17,
+                    paymentDay2 = 27,
                     defaultMonthlyCancelledTiffins = 7,
                     savingsPercentage = 50.0,
                     minBasicSavings = 100.0,
@@ -89,11 +89,11 @@ object DatabaseSeeder {
                 pricePerTiffin = 75.0,
                 maxPayableDaysPerPayment = 15,
                 additionalFixedIncomePerPayment = 400.0,
-                paymentDay1 = 7,
-                paymentDay2 = 17,
+                paymentDay1 = 17,
+                paymentDay2 = 27,
                 startDateIso = "2026-12-02",
                 isActive = true,
-                notes = "Default tiffin-based allowance (Max ₹5,300/month before cancellations)"
+                notes = "Default tiffin-based allowance (17th & 27th, Max ₹5,300/month before cancellations)"
             )
         )
 
@@ -119,14 +119,14 @@ object DatabaseSeeder {
                 sourceId = fatherSourceId,
                 sourceName = "Father (Payment 2)",
                 monthKey = "2026-12",
-                expectedDateIso = "2027-01-07",
+                expectedDateIso = "2026-12-27",
                 payableTiffins = 30,
                 cancelledTiffins = 4,
                 tiffinPrice = 75.0,
                 additionalIncome = 400.0,
                 expectedAmount = 2350.0,
                 status = "EXPECTED",
-                notes = "Preloaded Dec 2026 Payment 2 (expected 07-01-2027; attributed to Dec 2026)",
+                notes = "Preloaded Dec 2026 Payment 2 (4 cancelled tiffins • 27th)",
                 dedupKey = "inc_${fatherSourceId}_2026-12_2"
             )
         )
@@ -153,14 +153,14 @@ object DatabaseSeeder {
                 sourceId = fatherSourceId,
                 sourceName = "Father (Payment 2)",
                 monthKey = "2027-01",
-                expectedDateIso = "2027-02-07",
+                expectedDateIso = "2027-01-27",
                 payableTiffins = 30,
                 cancelledTiffins = 4,
                 tiffinPrice = 75.0,
                 additionalIncome = 400.0,
                 expectedAmount = 2350.0,
                 status = "EXPECTED",
-                notes = "Preloaded Jan 2027 Payment 2 (4 cancelled tiffins)",
+                notes = "Preloaded Jan 2027 Payment 2 (4 cancelled tiffins • 27th)",
                 dedupKey = "inc_${fatherSourceId}_2027-01_2"
             )
         )
@@ -203,16 +203,6 @@ object DatabaseSeeder {
                 intervalDays = 10,
                 startDateIso = "2026-12-05",
                 notes = "Every 10 days"
-            ),
-            ExpenseDefinitionEntity(
-                name = "Canteen",
-                amount = 20.0,
-                category = "Food",
-                expenseType = ExpenseType.RECURRING.name,
-                frequency = ExpenseFrequency.DAILY.name,
-                intervalDays = 1,
-                startDateIso = "2026-12-02",
-                notes = "Every day"
             ),
             ExpenseDefinitionEntity(
                 name = "Masi",

@@ -60,6 +60,26 @@ enum class ExpenseStatus {
     CANCELLED
 }
 
+object ExpenseCategories {
+    val DEFAULT_CATEGORIES = listOf(
+        "General",
+        "Personal",
+        "Household",
+        "Subscription / Dues",
+        "Study / Work",
+        "Transport",
+        "Bills",
+        "Health",
+        "Other"
+    )
+
+    fun isBlockedCanteen(name: String, category: String): Boolean {
+        val cleanName = name.trim().lowercase()
+        val cleanCat = category.trim().lowercase()
+        return cleanName == "canteen" || cleanCat == "canteen"
+    }
+}
+
 enum class RuleScope {
     SELECTED_MONTH,
     FUTURE_MONTHS,

@@ -68,7 +68,7 @@ fun FinancialSimulatorScreen(state: DashboardUiState) {
 
     var cancelledTiffins by remember { mutableFloatStateOf(baseRule.defaultMonthlyCancelledTiffins.toFloat()) }
     var extraFixedIncome by remember { mutableStateOf("0") }
-    var simulatedExpenses by remember { mutableStateOf((state.currentSnapshot?.totalExpenses ?: 2415.0).toInt().toString()) }
+    var simulatedExpenses by remember { mutableStateOf((state.currentSnapshot?.totalExpenses ?: 1795.0).toInt().toString()) }
     var savingsPct by remember { mutableFloatStateOf(baseRule.savingsPercentage.toFloat()) }
     var maxBasicSav by remember { mutableStateOf(baseRule.maxBasicSavings.toInt().toString()) }
     var maxExtraBudget by remember { mutableStateOf(baseRule.maxExtraExpenseBudget.toInt().toString()) }
@@ -125,7 +125,7 @@ fun FinancialSimulatorScreen(state: DashboardUiState) {
                 item {
                     OutlinedButton(onClick = {
                         cancelledTiffins = baseRule.defaultMonthlyCancelledTiffins.toFloat()
-                        simulatedExpenses = (state.currentSnapshot?.totalExpenses ?: 2415.0).toInt().toString()
+                        simulatedExpenses = (state.currentSnapshot?.totalExpenses ?: 1795.0).toInt().toString()
                     }) { Text("Current Baseline") }
                 }
                 item {

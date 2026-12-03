@@ -178,6 +178,12 @@ interface ExpenseDao {
     @Query("DELETE FROM expense_occurrences WHERE definitionId = :defId AND status = 'PENDING'")
     suspend fun deletePendingForDefinition(defId: Long)
 
+    @Query("DELETE FROM expense_definitions WHERE LOWER(TRIM(name)) = 'canteen' OR LOWER(TRIM(category)) = 'canteen'")
+    suspend fun deleteCanteenDefinitions()
+
+    @Query("DELETE FROM expense_occurrences WHERE (LOWER(TRIM(title)) = 'canteen' OR LOWER(TRIM(category)) = 'canteen') AND status = 'PENDING' AND dueDateIso >= :todayIso")
+    suspend fun deletePendingCanteenFuture(todayIso: String)
+
     @Query("DELETE FROM expense_occurrences")
     suspend fun deleteAllOccurrences()
 }
@@ -292,8 +298,14 @@ interface ExpectedPaymentDao {
     @Query("SELECT * FROM expected_payments WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ExpectedPaymentEntity?
 
-    @Query("SELECT * FROM expected_payments WHERE paymentType = :type AND personOrName = :name AND expectedDateIso = :dateIso AND status != 'COMPLETED' LIMIT 1")
+    @Query("SELECT * FROM expected_payments WHERE paymentType = :type AND LOWER(TRIM(personOrName)) = LOWER(TRIM(:name)) AND expectedDateIso = :dateIso AND status != 'COMPLETED' LIMIT 1")
     suspend fun findMatchingPending(type: String, name: String, dateIso: String): ExpectedPaymentEntity?
+
+    @Query("SELECT * FROM expected_payments WHERE paymentType = :type AND LOWER(TRIM(personOrName)) = LOWER(TRIM(:name)) AND expectedDateIso = :dateIso AND id != :excludeId AND status != 'COMPLETED' LIMIT 1")
+    suspend fun findDuplicateActive(type: String, name: String, dateIso: String, excludeId: Long = 0L): ExpectedPaymentEntity?
+
+    @Query("SELECT * FROM expected_payments WHERE paymentType = :type AND LOWER(TRIM(personOrName)) = LOWER(TRIM(:name)) AND expectedDateIso = :dateIso AND ABS(amount - :amount) < 0.01 AND id != :excludeId LIMIT 1")
+    suspend fun findExactDuplicate(type: String, name: String, dateIso: String, amount: Double, excludeId: Long = 0L): ExpectedPaymentEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrReplace(item: ExpectedPaymentEntity): Long

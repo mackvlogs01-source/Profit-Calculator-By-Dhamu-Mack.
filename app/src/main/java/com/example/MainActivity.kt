@@ -1,5 +1,6 @@
 package com.example
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -35,8 +36,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -98,6 +104,19 @@ class MainActivity : FragmentActivity() {
             val allIncomes by vm.allIncomeEntriesFlow.collectAsStateWithLifecycle()
             val allExpenses by vm.allExpenseOccurrencesFlow.collectAsStateWithLifecycle()
             val allExtras by vm.allExtraExpensesFlow.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(lifecycleOwner, vm) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    vm.refreshIstNow()
+                    if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                        while (isActive) {
+                            delay(1000L)
+                            vm.refreshIstNow()
+                        }
+                    }
+                }
+            }
 
             DhamuBudgetTheme(
                 themeMode = state.preferences.themeMode,

@@ -58,6 +58,7 @@ import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
 import com.example.domain.model.DueDateTracker
+import com.example.domain.model.ExpenseCategories
 import com.example.domain.model.ExpenseFrequency
 import com.example.domain.model.ExpenseStatus
 import com.example.domain.model.ExpenseType
@@ -365,6 +366,15 @@ fun ExpenseManagerScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") })
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ExpenseCategories.DEFAULT_CATEGORIES) { cat ->
+                            FilterChip(
+                                selected = category.equals(cat, ignoreCase = true),
+                                onClick = { category = cat },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ExpenseType.entries.forEach { t ->
                             FilterChip(
@@ -403,31 +413,44 @@ fun ExpenseManagerScreen(
                         OutlinedTextField(value = endDateTxt, onValueChange = { endDateTxt = it }, label = { Text("End Date (optional DD-MM-YYYY)") })
                     }
                     OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") })
+                    val isBlockedRecurringCanteen = type == ExpenseType.RECURRING && ExpenseCategories.isBlockedCanteen(name, category)
+                    if (isBlockedRecurringCanteen) {
+                        Text(
+                            text = "Canteen is removed from recurring expenses and future budgets.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val amt = amount.toDoubleOrNull() ?: 0.0
-                    if (name.isNotBlank() && amt > 0.0) {
-                        val sIso = DateUtils.parseDisplayOrIso(startDateTxt)?.let { DateUtils.toIso(it) } ?: def.startDateIso
-                        val eIso = endDateTxt.takeIf { it.isNotBlank() }?.let { DateUtils.parseDisplayOrIso(it)?.let { d -> DateUtils.toIso(d) } }
-                        onSaveDefinition(
-                            def.copy(
-                                name = name.trim(),
-                                amount = amt,
-                                category = category.ifBlank { "General" },
-                                expenseType = type.name,
-                                frequency = if (type == ExpenseType.ONE_TIME) ExpenseFrequency.ONCE.name else freq.name,
-                                intervalDays = intervalDays.toIntOrNull()?.coerceAtLeast(1) ?: 1,
-                                dayOfMonth = dayOfMonth.toIntOrNull()?.coerceIn(1, 31) ?: 15,
-                                startDateIso = sIso,
-                                endDateIso = eIso,
-                                notes = notes
+                val amtPreview = amount.toDoubleOrNull() ?: 0.0
+                val isBlockedRecurringCanteen = type == ExpenseType.RECURRING && ExpenseCategories.isBlockedCanteen(name, category)
+                Button(
+                    onClick = {
+                        val amt = amount.toDoubleOrNull() ?: 0.0
+                        if (name.isNotBlank() && amt > 0.0 && !isBlockedRecurringCanteen) {
+                            val sIso = DateUtils.parseDisplayOrIso(startDateTxt)?.let { DateUtils.toIso(it) } ?: def.startDateIso
+                            val eIso = endDateTxt.takeIf { it.isNotBlank() }?.let { DateUtils.parseDisplayOrIso(it)?.let { d -> DateUtils.toIso(d) } }
+                            onSaveDefinition(
+                                def.copy(
+                                    name = name.trim(),
+                                    amount = amt,
+                                    category = category.ifBlank { "General" },
+                                    expenseType = type.name,
+                                    frequency = if (type == ExpenseType.ONE_TIME) ExpenseFrequency.ONCE.name else freq.name,
+                                    intervalDays = intervalDays.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                    dayOfMonth = dayOfMonth.toIntOrNull()?.coerceIn(1, 31) ?: 15,
+                                    startDateIso = sIso,
+                                    endDateIso = eIso,
+                                    notes = notes
+                                )
                             )
-                        )
-                        editingDef = null
-                    }
-                }) { Text(strings.save) }
+                            editingDef = null
+                        }
+                    },
+                    enabled = name.isNotBlank() && amtPreview > 0.0 && !isBlockedRecurringCanteen
+                ) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { editingDef = null }) { Text(strings.cancel) } }
         )

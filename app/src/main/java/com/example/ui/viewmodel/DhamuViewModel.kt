@@ -42,7 +42,6 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +51,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -165,8 +163,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedMonthKey.value = prefs.defaultStartMonth
                 }
                 repo.ensureSeeded()
-                repo.ensureAndRecalculateMonth("2026-12")
-                repo.ensureAndRecalculateMonth("2027-01")
+                repo.syncScheduleAndRecalculateUnlocked()
                 if (prefs.defaultStartMonth != "2026-12" && prefs.defaultStartMonth != "2027-01") {
                     repo.ensureAndRecalculateMonth(prefs.defaultStartMonth)
                 }
@@ -174,12 +171,10 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
                 _isInitialized.value = true
             }
         }
-        launchSafe {
-            while (isActive) {
-                _istNow.value = IstClockUtils.nowIst()
-                delay(1000L)
-            }
-        }
+    }
+
+    fun refreshIstNow(now: ZonedDateTime = IstClockUtils.nowIst()) {
+        _istNow.value = now
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -320,7 +315,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.WhileSubscribed(0),
         initialValue = DashboardUiState(isLoading = true)
     )
 
@@ -330,7 +325,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             CrashLogger.recordError(app, "DhamuViewModel", "Error loading income history", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), emptyList())
 
     val allExpenseOccurrencesFlow = repo.allExpenseOccurrences
         .catch { err ->
@@ -338,7 +333,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             CrashLogger.recordError(app, "DhamuViewModel", "Error loading expense history", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), emptyList())
 
     val allExtraExpensesFlow = repo.allExtraExpenses
         .catch { err ->
@@ -346,7 +341,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             CrashLogger.recordError(app, "DhamuViewModel", "Error loading extra expense history", err)
             emit(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), emptyList())
 
     fun clearStatusMessage() {
         _statusMessage.value = null
@@ -427,8 +422,12 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Expenses ----
     fun saveExpenseDefinition(def: ExpenseDefinitionEntity) {
         launchSafe {
-            repo.saveExpenseDefinition(def, _selectedMonthKey.value)
-            _statusMessage.value = "Saved expense '${def.name}'"
+            val savedId = repo.saveExpenseDefinition(def, _selectedMonthKey.value)
+            _statusMessage.value = if (savedId == -1L) {
+                "Canteen is disabled for recurring expenses and future budgets"
+            } else {
+                "Saved expense '${def.name}'"
+            }
         }
     }
 
@@ -808,8 +807,13 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveExpectedPayment(item: ExpectedPaymentEntity) {
         launchSafe {
-            repo.saveExpectedPayment(item)
-            _statusMessage.value = "Saved expected payment '${item.personOrName}'"
+            val savedId = repo.saveExpectedPayment(item)
+            val strings = com.example.domain.model.AppStrings.get(uiState.value.preferences.language)
+            _statusMessage.value = if (savedId == -1L) {
+                strings.duplicateExpectedPaymentWarning
+            } else {
+                "Saved expected payment '${item.personOrName}'"
+            }
         }
     }
 
@@ -822,8 +826,13 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     fun rescheduleExpectedPayment(item: ExpectedPaymentEntity, newDateIso: String) {
         launchSafe {
-            repo.rescheduleExpectedPayment(item.id, newDateIso)
-            _statusMessage.value = "Rescheduled '${item.personOrName}' to ${DateUtils.formatDisplay(newDateIso)}"
+            val updated = repo.rescheduleExpectedPayment(item.id, newDateIso)
+            val strings = com.example.domain.model.AppStrings.get(uiState.value.preferences.language)
+            _statusMessage.value = if (!updated) {
+                strings.duplicateExpectedPaymentWarning
+            } else {
+                "Rescheduled '${item.personOrName}' to ${DateUtils.formatDisplay(newDateIso)}"
+            }
         }
     }
 

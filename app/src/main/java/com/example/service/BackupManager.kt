@@ -20,6 +20,10 @@ import com.example.data.local.MonthlySnapshotEntity
 import com.example.data.local.NotificationConfigEntity
 import com.example.data.local.WalletBalanceEntity
 import com.example.domain.model.DateUtils
+import com.example.domain.model.ExpectedPaymentStatus
+import com.example.domain.model.ExpenseCategories
+import com.example.domain.model.ExpenseType
+import com.example.domain.model.IstClockUtils
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -53,7 +57,7 @@ object BackupManager {
 
     suspend fun exportJsonString(db: DhamuDatabase): String {
         val payload = DhamuBackupPayload(
-            schemaVersion = 2,
+            schemaVersion = 3,
             exportedAtIso = DateUtils.toIso(LocalDate.now()),
             ruleSets = db.ruleSetDao().getAllRuleSets(),
             customRules = db.customRuleDao().getAll(),
@@ -91,19 +95,39 @@ object BackupManager {
                 db.notificationAndWalletDao().deleteAllWallets()
                 db.expectedPaymentDao().deleteAll()
 
+                val todayIso = DateUtils.toIso(IstClockUtils.todayIst())
+                val filteredDefs = payload.expenseDefinitions.filterNot {
+                    it.expenseType == ExpenseType.RECURRING.name &&
+                        ExpenseCategories.isBlockedCanteen(it.name, it.category)
+                }
+                val filteredOccs = payload.expenseOccurrences.filterNot {
+                    ExpenseCategories.isBlockedCanteen(it.title, it.category) &&
+                        it.status == "PENDING" &&
+                        it.dueDateIso >= todayIso
+                }
+                val seenExpectedKeys = HashSet<String>()
+                val dedupedExpected = payload.expectedPayments.filter { ep ->
+                    if (ep.status == ExpectedPaymentStatus.COMPLETED.name) {
+                        true
+                    } else {
+                        val key = "${ep.paymentType}|${ep.personOrName.trim().lowercase()}|${ep.expectedDateIso}"
+                        seenExpectedKeys.add(key)
+                    }
+                }
+
                 payload.ruleSets.forEach { db.ruleSetDao().insertRuleSet(it) }
                 payload.customRules.forEach { db.customRuleDao().insert(it) }
                 payload.incomeSources.forEach { db.incomeDao().insertSource(it) }
                 payload.incomeEntries.forEach { db.incomeDao().insertOrReplaceEntry(it) }
                 payload.cancelledTiffinLogs.forEach { db.incomeDao().insertCancelledLog(it) }
-                payload.expenseDefinitions.forEach { db.expenseDao().insertDefinition(it) }
-                payload.expenseOccurrences.forEach { db.expenseDao().insertOrReplaceOccurrence(it) }
+                filteredDefs.forEach { db.expenseDao().insertDefinition(it) }
+                filteredOccs.forEach { db.expenseDao().insertOrReplaceOccurrence(it) }
                 payload.extraExpenses.forEach { db.extraExpenseDao().insertExtraExpense(it) }
                 payload.extraBudgetActions.forEach { db.extraExpenseDao().insertAction(it) }
                 payload.monthlySnapshots.forEach { db.snapshotDao().insertOrReplaceSnapshot(it) }
                 payload.notificationConfigs.forEach { db.notificationAndWalletDao().insertOrReplaceConfig(it) }
                 payload.walletBalance?.let { db.notificationAndWalletDao().insertOrReplaceWallet(it) }
-                payload.expectedPayments.forEach { db.expectedPaymentDao().insertOrReplace(it) }
+                dedupedExpected.forEach { db.expectedPaymentDao().insertOrReplace(it) }
             }
             payload.monthlySnapshots.size + payload.incomeEntries.size + payload.expenseOccurrences.size + payload.expectedPayments.size
         }

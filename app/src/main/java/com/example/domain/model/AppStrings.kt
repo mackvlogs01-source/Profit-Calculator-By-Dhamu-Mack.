@@ -93,7 +93,8 @@ data class LocalizedStrings(
     val freqCustom: String,
     val personOrPaymentNameLabel: String,
     val pickDateLabel: String,
-    val notesOptionalLabel: String
+    val notesOptionalLabel: String,
+    val duplicateExpectedPaymentWarning: String
 )
 
 object AppStrings {
@@ -191,7 +192,8 @@ object AppStrings {
             freqCustom = "કસ્ટમ",
             personOrPaymentNameLabel = "વ્યક્તિ અથવા ચૂકવણીનું નામ",
             pickDateLabel = "તારીખ પસંદ કરો",
-            notesOptionalLabel = "નોંધ (વૈકલ્પિક)"
+            notesOptionalLabel = "નોંધ (વૈકલ્પિક)",
+            duplicateExpectedPaymentWarning = "આ વ્યક્તિ અને તારીખ માટે અપેક્ષિત ચૂકવણી પહેલેથી જ ઉમેરેલ છે."
         )
 
         AppLanguage.ENGLISH -> LocalizedStrings(
@@ -287,7 +289,8 @@ object AppStrings {
             freqCustom = "Custom",
             personOrPaymentNameLabel = "Person or Payment Name",
             pickDateLabel = "Pick Date",
-            notesOptionalLabel = "Notes (Optional)"
+            notesOptionalLabel = "Notes (Optional)",
+            duplicateExpectedPaymentWarning = "An expected payment for this person and date already exists."
         )
 
         AppLanguage.HINDI -> LocalizedStrings(
@@ -383,7 +386,8 @@ object AppStrings {
             freqCustom = "कस्टम",
             personOrPaymentNameLabel = "व्यक्ति या भुगतान का नाम",
             pickDateLabel = "तिथि चुनें",
-            notesOptionalLabel = "टिप्पणी (वैकल्पिक)"
+            notesOptionalLabel = "टिप्पणी (वैकल्पिक)",
+            duplicateExpectedPaymentWarning = "इस व्यक्ति और तिथि के लिए अपेक्षित भुगतान पहले से मौजूद है।"
         )
     }
 }

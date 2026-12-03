@@ -586,6 +586,7 @@ fun ExpectedDatePickerDialog(
 fun ExpectedPaymentFormDialog(
     initialItem: ExpectedPaymentEntity?,
     language: AppLanguage,
+    existingExpectedPayments: List<ExpectedPaymentEntity> = emptyList(),
     onSave: (ExpectedPaymentEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -707,13 +708,42 @@ fun ExpectedPaymentFormDialog(
                     label = { Text(strings.notesOptionalLabel) },
                     modifier = Modifier.fillMaxWidth().testTag("ep_notes_input")
                 )
+
+                val parsedAmtPreview = amountTxt.toDoubleOrNull() ?: 0.0
+                val trimmedNamePreview = personOrName.trim().lowercase()
+                val isDuplicatePreview = trimmedNamePreview.isNotBlank() && existingExpectedPayments.any { existing ->
+                    existing.id != (initialItem?.id ?: 0L) &&
+                        existing.paymentType == paymentType.name &&
+                        existing.personOrName.trim().lowercase() == trimmedNamePreview &&
+                        existing.expectedDateIso == selectedDateIso &&
+                        (existing.status != ExpectedPaymentStatus.COMPLETED.name ||
+                            kotlin.math.abs(existing.amount - parsedAmtPreview) < 0.01)
+                }
+                if (isDuplicatePreview) {
+                    Text(
+                        text = strings.duplicateExpectedPaymentWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("ep_duplicate_warning")
+                    )
+                }
             }
         },
         confirmButton = {
             val parsedAmt = amountTxt.toDoubleOrNull() ?: 0.0
+            val trimmedName = personOrName.trim().lowercase()
+            val isDuplicate = trimmedName.isNotBlank() && existingExpectedPayments.any { existing ->
+                existing.id != (initialItem?.id ?: 0L) &&
+                    existing.paymentType == paymentType.name &&
+                    existing.personOrName.trim().lowercase() == trimmedName &&
+                    existing.expectedDateIso == selectedDateIso &&
+                    (existing.status != ExpectedPaymentStatus.COMPLETED.name ||
+                        kotlin.math.abs(existing.amount - parsedAmt) < 0.01)
+            }
             Button(
                 onClick = {
-                    if (personOrName.isNotBlank() && parsedAmt > 0.0) {
+                    if (personOrName.isNotBlank() && parsedAmt > 0.0 && !isDuplicate) {
                         val base = initialItem ?: ExpectedPaymentEntity(
                             paymentType = paymentType.name,
                             personOrName = personOrName.trim(),
@@ -736,7 +766,7 @@ fun ExpectedPaymentFormDialog(
                         )
                     }
                 },
-                enabled = personOrName.isNotBlank() && parsedAmt > 0.0,
+                enabled = personOrName.isNotBlank() && parsedAmt > 0.0 && !isDuplicate,
                 modifier = Modifier.testTag("ep_save_button")
             ) {
                 Text(strings.save)

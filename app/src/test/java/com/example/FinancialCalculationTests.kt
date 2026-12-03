@@ -3,11 +3,14 @@ package com.example
 import com.example.data.local.CustomRuleEntity
 import com.example.data.local.ExpenseDefinitionEntity
 import com.example.data.local.FinancialRuleSetEntity
+import com.example.data.local.IncomeSourceEntity
 import com.example.domain.engine.FinancialRuleEngine
 import com.example.domain.model.ConditionLogicalOp
 import com.example.domain.model.ConditionOperator
+import com.example.domain.model.ExpenseCategories
 import com.example.domain.model.ExpenseFrequency
 import com.example.domain.model.ExpenseType
+import com.example.domain.model.IncomeFrequency
 import com.example.domain.model.RuleActionOp
 import com.example.domain.model.RuleTargetField
 import org.junit.Assert.assertEquals
@@ -33,8 +36,9 @@ class FinancialCalculationTests {
         val totalIncome = inc1 + inc2
         assertEquals(4850.0, totalIncome, 0.01)
 
-        val totalExpenses = 2300.0 + (200.0 * 3) + (20.0 * 30) + (75.0 * 3) + 300.0 + 200.0
-        assertEquals(4225.0, totalExpenses, 0.01)
+        // Canteen removed from recurring expenses & future budget calculations
+        val totalExpenses = 2300.0 + (200.0 * 3) + (75.0 * 3) + 300.0 + 200.0
+        assertEquals(3625.0, totalExpenses, 0.01)
 
         val result = FinancialRuleEngine.calculateSavings(
             totalIncome = totalIncome,
@@ -44,13 +48,13 @@ class FinancialCalculationTests {
             cancelledTiffins = 6
         )
 
-        assertEquals(625.0, result.remainingBalance, 0.01)
-        assertEquals(300.0, result.basicSavings, 0.01)
+        assertEquals(1225.0, result.remainingBalance, 0.01)
+        assertEquals(600.0, result.basicSavings, 0.01)
         assertEquals(0.0, result.adjustmentTransferToSavings, 0.01)
-        assertEquals(300.0, result.finalSavings, 0.01)
-        assertEquals(325.0, result.allocatedExtraBudget, 0.01)
+        assertEquals(600.0, result.finalSavings, 0.01)
+        assertEquals(625.0, result.allocatedExtraBudget, 0.01)
         assertEquals(150.0, result.protectedReserve, 0.01)
-        assertEquals(175.0, result.freelySpendableBudget, 0.01)
+        assertEquals(475.0, result.freelySpendableBudget, 0.01)
         assertTrue(result.isConservationSatisfied)
     }
 
@@ -62,8 +66,8 @@ class FinancialCalculationTests {
         val janIncome = FinancialRuleEngine.calculateTiffinIncome(60, 7, 75.0, 800.0)
         assertEquals(4775.0, janIncome, 0.01)
 
-        val janExpenses = 120.0 + 350.0 + (200.0 * 3) + (20.0 * 31) + (75.0 * 3) + 300.0 + 200.0
-        assertEquals(2415.0, janExpenses, 0.01)
+        val janExpenses = 120.0 + 350.0 + (200.0 * 3) + (75.0 * 3) + 300.0 + 200.0
+        assertEquals(1795.0, janExpenses, 0.01)
 
         val result = FinancialRuleEngine.calculateSavings(
             totalIncome = janIncome,
@@ -73,10 +77,10 @@ class FinancialCalculationTests {
             cancelledTiffins = 7
         )
 
-        assertEquals(2360.0, result.remainingBalance, 0.01)
+        assertEquals(2980.0, result.remainingBalance, 0.01)
         assertEquals(1000.0, result.basicSavings, 0.01)
-        assertEquals(360.0, result.overflowTransferToSavings, 0.01)
-        assertEquals(1360.0, result.finalSavings, 0.01)
+        assertEquals(980.0, result.overflowTransferToSavings, 0.01)
+        assertEquals(1980.0, result.finalSavings, 0.01)
         assertEquals(1000.0, result.allocatedExtraBudget, 0.01)
         assertEquals(150.0, result.protectedReserve, 0.01)
         assertEquals(850.0, result.freelySpendableBudget, 0.01)
@@ -142,7 +146,8 @@ class FinancialCalculationTests {
     fun calendar_leap_year_and_month_lengths_recurring_expenses() {
         val dailyDef = ExpenseDefinitionEntity(
             id = 1,
-            name = "Canteen",
+            name = "Daily Milk",
+            category = "Household",
             amount = 20.0,
             expenseType = ExpenseType.RECURRING.name,
             frequency = ExpenseFrequency.DAILY.name,
@@ -154,6 +159,11 @@ class FinancialCalculationTests {
         assertEquals(29, FinancialRuleEngine.generateExpenseOccurrencesForMonth(dailyDef, "2028-02").size)
         assertEquals(30, FinancialRuleEngine.generateExpenseOccurrencesForMonth(dailyDef, "2027-04").size)
 
+        // Canteen is removed from categories and recurring future calculations
+        assertFalse(ExpenseCategories.DEFAULT_CATEGORIES.any { it.equals("Canteen", ignoreCase = true) })
+        val blockedCanteen = dailyDef.copy(name = "Canteen", category = "Food")
+        assertEquals(0, FinancialRuleEngine.generateExpenseOccurrencesForMonth(blockedCanteen, "2027-02").size)
+
         val oneTimeDef = ExpenseDefinitionEntity(
             id = 2,
             name = "Rasikbhai",
@@ -164,6 +174,35 @@ class FinancialCalculationTests {
         )
         assertEquals(1, FinancialRuleEngine.generateExpenseOccurrencesForMonth(oneTimeDef, "2026-12").size)
         assertEquals(0, FinancialRuleEngine.generateExpenseOccurrencesForMonth(oneTimeDef, "2027-01").size)
+    }
+
+    @Test
+    fun papa_income_schedule_uses_17th_and_27th_across_all_months_with_unchanged_amounts() {
+        val father = IncomeSourceEntity(
+            id = 1L,
+            name = "Father",
+            frequency = IncomeFrequency.TIFFIN_CYCLE.name,
+            isTiffinBased = true,
+            tiffinsPerDay = 2,
+            pricePerTiffin = 75.0,
+            maxPayableDaysPerPayment = 15,
+            additionalFixedIncomePerPayment = 400.0,
+            paymentDay1 = 17,
+            paymentDay2 = 27,
+            startDateIso = "2026-12-02"
+        )
+
+        val decEntries = FinancialRuleEngine.generateIncomeEntriesForMonth(father, "2026-12", defaultRules, overrideCancelledTiffins = 6)
+        assertEquals(listOf("2026-12-17", "2026-12-27"), decEntries.map { it.expectedDateIso })
+        assertEquals(4850.0, decEntries.sumOf { it.expectedAmount }, 0.01)
+
+        val janEntries = FinancialRuleEngine.generateIncomeEntriesForMonth(father, "2027-01", defaultRules)
+        assertEquals(listOf("2027-01-17", "2027-01-27"), janEntries.map { it.expectedDateIso })
+        assertEquals(4775.0, janEntries.sumOf { it.expectedAmount }, 0.01)
+
+        val febEntries = FinancialRuleEngine.generateIncomeEntriesForMonth(father, "2027-02", defaultRules)
+        assertEquals(listOf("2027-02-17", "2027-02-27"), febEntries.map { it.expectedDateIso })
+        assertEquals(4775.0, febEntries.sumOf { it.expectedAmount }, 0.01)
     }
 
     @Test

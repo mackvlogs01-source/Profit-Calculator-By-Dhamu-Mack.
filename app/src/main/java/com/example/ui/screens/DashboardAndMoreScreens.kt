@@ -944,6 +944,7 @@ fun DashboardScreen(
         ExpectedPaymentFormDialog(
             initialItem = null,
             language = state.preferences.language,
+            existingExpectedPayments = state.expectedPayments,
             onSave = {
                 onSaveExpectedPayment(it)
                 showAddExpectedDialog = false

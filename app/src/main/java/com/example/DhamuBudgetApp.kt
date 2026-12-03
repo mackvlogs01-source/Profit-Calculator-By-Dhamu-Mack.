@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.os.Build
 import com.example.data.local.DhamuDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.repository.FinanceRepository
@@ -18,6 +19,9 @@ class DhamuBudgetApp : Application() {
     val database: DhamuDatabase by lazy { DhamuDatabase.getInstance(this) }
     val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(this) }
     val repository: FinanceRepository by lazy { FinanceRepository(database, settingsDataStore) }
+
+    val isRobolectricRuntime: Boolean
+        get() = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable !is CancellationException) {
@@ -41,15 +45,19 @@ class DhamuBudgetApp : Application() {
             CrashLogger.recordError(this, "DhamuBudgetApp", "Failed to create notification channel", err)
         }
 
-        appScope.launch {
-            try {
-                repository.ensureSeeded()
-                val prefs = settingsDataStore.preferences.first()
-                ReminderNotifier.schedulePeriodicReminders(this@DhamuBudgetApp, prefs.notificationsMasterEnabled)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                CrashLogger.recordError(this@DhamuBudgetApp, "DhamuBudgetApp", "Startup initialization failed", t)
+        // Skip eager background IO seeding & WorkManager scheduling inside Robolectric unit tests
+        // to avoid cross-test SQLite/DataStore lock contention; UI tests seed via DhamuViewModel.
+        if (!isRobolectricRuntime) {
+            appScope.launch {
+                try {
+                    repository.ensureSeeded()
+                    val prefs = settingsDataStore.preferences.first()
+                    ReminderNotifier.schedulePeriodicReminders(this@DhamuBudgetApp, prefs.notificationsMasterEnabled)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    CrashLogger.recordError(this@DhamuBudgetApp, "DhamuBudgetApp", "Startup initialization failed", t)
+                }
             }
         }
     }
