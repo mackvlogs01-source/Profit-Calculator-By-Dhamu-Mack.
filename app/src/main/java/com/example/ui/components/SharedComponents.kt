@@ -21,6 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
+import com.example.domain.model.DueDateStatus
+import com.example.domain.model.DueDateTracker
+import com.example.domain.model.DueDateUrgency
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import java.time.YearMonth
@@ -457,4 +463,54 @@ fun DeleteConfirmDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+fun DueDateStatusPill(
+    status: DueDateStatus,
+    language: AppLanguage,
+    isIncome: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val fin = LocalFinanceColors.current
+    val label = DueDateTracker.formatBadgeLabel(status, language, isIncome)
+    val (bg, fg, icon) = when (status.urgency) {
+        DueDateUrgency.PAID -> Triple(fin.dueUpcomingContainer, fin.dueUpcoming, Icons.Default.CheckCircle)
+        DueDateUrgency.UPCOMING -> Triple(fin.dueUpcomingContainer, fin.dueUpcoming, Icons.Default.Schedule)
+        DueDateUrgency.DUE_SOON -> Triple(fin.dueSoonContainer, fin.dueSoon, Icons.Default.Schedule)
+        DueDateUrgency.DUE_TODAY -> Triple(fin.dueTodayContainer, fin.dueToday, Icons.Default.Warning)
+        DueDateUrgency.OVERDUE -> Triple(fin.dueOverdueContainer, fin.dueOverdue, Icons.Default.Error)
+        DueDateUrgency.CANCELLED -> Triple(
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Default.Schedule
+        )
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = bg
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }

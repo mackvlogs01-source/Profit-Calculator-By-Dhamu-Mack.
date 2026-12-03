@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -55,8 +58,11 @@ import com.example.data.local.IncomeSourceEntity
 import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
+import com.example.domain.model.DueDateTracker
 import com.example.domain.model.IncomeFrequency
+import com.example.domain.model.IstClockUtils
 import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.DueDateStatusPill
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
@@ -66,6 +72,7 @@ import java.time.LocalDate
 @Composable
 fun IncomeManagerScreen(
     state: DashboardUiState,
+    todayIst: LocalDate = IstClockUtils.todayIst(),
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectMonth: (String) -> Unit,
@@ -92,6 +99,13 @@ fun IncomeManagerScreen(
     var showAddCancelledDateDialog by remember { mutableStateOf(false) }
     var deleteSourceConfirm by remember { mutableStateOf<IncomeSourceEntity?>(null) }
     var deleteEntryConfirm by remember { mutableStateOf<IncomeEntryEntity?>(null) }
+    val sortedIncomes = remember(state.incomeEntries) {
+        state.incomeEntries.sortedWith(
+            compareBy<IncomeEntryEntity> { it.status == "RECEIVED" || it.status == "CANCELLED" }
+                .thenBy { DateUtils.parseDisplayOrIso(it.expectedDateIso) ?: LocalDate.MAX }
+                .thenBy { it.expectedDateIso }
+        )
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -202,7 +216,7 @@ fun IncomeManagerScreen(
                 item {
                     Text("Date-Specific Cancelled Tiffins", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                items(state.cancelledLogs) { log ->
+                items(state.cancelledLogs, key = { "log_${it.id}" }) { log ->
                     Card(shape = RoundedCornerShape(14.dp)) {
                         Row(
                             modifier = Modifier
@@ -223,24 +237,35 @@ fun IncomeManagerScreen(
                 }
             }
 
-            // Income Entries for Selected Month
+            // Income Entries for Selected Month (sorted by nearest due date)
             item {
-                Text("Income Entries (${state.incomeEntries.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Income Entries (${sortedIncomes.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            items(state.incomeEntries, key = { it.id }) { entry ->
+            items(sortedIncomes, key = { "inc_${it.id}" }) { entry ->
+                val dueStatus = DueDateTracker.evaluate(
+                    targetDateIso = entry.expectedDateIso,
+                    isPaidOrReceived = entry.status == "RECEIVED",
+                    isCancelled = entry.status == "CANCELLED",
+                    todayIst = todayIst
+                )
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(entry.sourceName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     "Expected: ${DateUtils.formatDisplay(entry.expectedDateIso)} • ${entry.status}" +
                                         if (entry.isOverride) " (Overridden)" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                DueDateStatusPill(
+                                    status = dueStatus,
+                                    language = state.preferences.language,
+                                    isIncome = true
                                 )
                             }
                             Text(
@@ -314,7 +339,7 @@ fun IncomeManagerScreen(
                     }
                 }
             }
-            items(state.incomeSources, key = { it.id }) { src ->
+            items(state.incomeSources, key = { "src_${it.id}" }) { src ->
                 Card(shape = RoundedCornerShape(16.dp)) {
                     Row(
                         modifier = Modifier
@@ -494,74 +519,56 @@ fun IncomeManagerScreen(
             onDismissRequest = { showSourceDialog = null },
             title = { Text(if (src.id == 0L) "Add Income Source" else "Edit Income Source") },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Source Name") })
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = isTiffin, onCheckedChange = {
-                                isTiffin = it
-                                if (it) selectedFreq = IncomeFrequency.TIFFIN_CYCLE
-                            })
-                            Text("Tiffin-based calculation")
-                        }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Source Name") })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isTiffin, onCheckedChange = {
+                            isTiffin = it
+                            if (it) selectedFreq = IncomeFrequency.TIFFIN_CYCLE
+                        })
+                        Text("Tiffin-based calculation")
                     }
                     if (!isTiffin) {
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(IncomeFrequency.entries.filter { it != IncomeFrequency.TIFFIN_CYCLE }) { f ->
-                                    FilterChip(
-                                        selected = selectedFreq == f,
-                                        onClick = { selectedFreq = f },
-                                        label = { Text(f.name) }
-                                    )
-                                }
-                            }
-                        }
-                        item {
-                            OutlinedTextField(
-                                value = fixedAmt,
-                                onValueChange = { fixedAmt = it },
-                                label = { Text("Amount (₹)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                            )
-                        }
-                        if (selectedFreq == IncomeFrequency.CUSTOM_INTERVAL) {
-                            item {
-                                OutlinedTextField(
-                                    value = intervalDays,
-                                    onValueChange = { intervalDays = it.filter(Char::isDigit) },
-                                    label = { Text("Custom Interval (Days)") }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(IncomeFrequency.entries.filter { it != IncomeFrequency.TIFFIN_CYCLE }) { f ->
+                                FilterChip(
+                                    selected = selectedFreq == f,
+                                    onClick = { selectedFreq = f },
+                                    label = { Text(f.name) }
                                 )
                             }
                         }
+                        OutlinedTextField(
+                            value = fixedAmt,
+                            onValueChange = { fixedAmt = it },
+                            label = { Text("Amount (₹)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                        if (selectedFreq == IncomeFrequency.CUSTOM_INTERVAL) {
+                            OutlinedTextField(
+                                value = intervalDays,
+                                onValueChange = { intervalDays = it.filter(Char::isDigit) },
+                                label = { Text("Custom Interval (Days)") }
+                            )
+                        }
                     } else {
-                        item {
-                            OutlinedTextField(value = tiffinPrice, onValueChange = { tiffinPrice = it }, label = { Text("Price per Tiffin (₹)") })
-                        }
-                        item {
-                            OutlinedTextField(value = tiffinsPerDay, onValueChange = { tiffinsPerDay = it }, label = { Text("Tiffins per Day") })
-                        }
-                        item {
-                            OutlinedTextField(value = maxDays, onValueChange = { maxDays = it }, label = { Text("Max Payable Days/Payment") })
-                        }
-                        item {
-                            OutlinedTextField(value = addFixed, onValueChange = { addFixed = it }, label = { Text("Additional Fixed Income (₹)") })
-                        }
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(value = payDay1, onValueChange = { payDay1 = it }, label = { Text("Pay Day 1") }, modifier = Modifier.weight(1f))
-                                OutlinedTextField(value = payDay2, onValueChange = { payDay2 = it }, label = { Text("Pay Day 2") }, modifier = Modifier.weight(1f))
-                            }
+                        OutlinedTextField(value = tiffinPrice, onValueChange = { tiffinPrice = it }, label = { Text("Price per Tiffin (₹)") })
+                        OutlinedTextField(value = tiffinsPerDay, onValueChange = { tiffinsPerDay = it }, label = { Text("Tiffins per Day") })
+                        OutlinedTextField(value = maxDays, onValueChange = { maxDays = it }, label = { Text("Max Payable Days/Payment") })
+                        OutlinedTextField(value = addFixed, onValueChange = { addFixed = it }, label = { Text("Additional Fixed Income (₹)") })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = payDay1, onValueChange = { payDay1 = it }, label = { Text("Pay Day 1") }, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = payDay2, onValueChange = { payDay2 = it }, label = { Text("Pay Day 2") }, modifier = Modifier.weight(1f))
                         }
                     }
-                    item {
-                        OutlinedTextField(value = startDateTxt, onValueChange = { startDateTxt = it }, label = { Text("Start Date (DD-MM-YYYY)") })
-                    }
-                    item {
-                        OutlinedTextField(value = endDateTxt, onValueChange = { endDateTxt = it }, label = { Text("End Date (optional)") })
-                    }
+                    OutlinedTextField(value = startDateTxt, onValueChange = { startDateTxt = it }, label = { Text("Start Date (DD-MM-YYYY)") })
+                    OutlinedTextField(value = endDateTxt, onValueChange = { endDateTxt = it }, label = { Text("End Date (optional)") })
                 }
             },
             confirmButton = {

@@ -7,13 +7,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -79,8 +82,8 @@ fun RulesAndSettingsScreen(
     val fin = LocalFinanceColors.current
 
     var draft by remember(state.activeRuleSet.id) { mutableStateOf(state.activeRuleSet) }
-    val undoStack = remember { mutableStateListOf<FinancialRuleSetEntity>() }
-    val redoStack = remember { mutableStateListOf<FinancialRuleSetEntity>() }
+    val undoStack = remember(state.activeRuleSet.id) { mutableStateListOf<FinancialRuleSetEntity>() }
+    val redoStack = remember(state.activeRuleSet.id) { mutableStateListOf<FinancialRuleSetEntity>() }
 
     fun updateDraft(mutator: (FinancialRuleSetEntity) -> FinancialRuleSetEntity) {
         undoStack.add(draft)
@@ -370,7 +373,7 @@ fun RulesAndSettingsScreen(
             }
         }
 
-        items(state.customRules, key = { it.id }) { cr ->
+        items(state.customRules, key = { "cr_${it.id}" }) { cr ->
             Card(shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
@@ -412,7 +415,7 @@ fun RulesAndSettingsScreen(
         item {
             Text("Rule Version History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
-        items(state.ruleSetHistory, key = { it.id }) { ver ->
+        items(state.ruleSetHistory, key = { "ver_${it.id}" }) { ver ->
             Card(shape = RoundedCornerShape(14.dp)) {
                 Row(
                     modifier = Modifier
@@ -461,81 +464,67 @@ fun RulesAndSettingsScreen(
             onDismissRequest = { editingCustomRule = null },
             title = { Text("Custom IF/THEN Rule") },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Rule Name") }) }
-                    item { Text("IF Metric:", style = MaterialTheme.typography.labelMedium) }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(metrics) { m -> FilterChip(selected = c1Metric == m, onClick = { c1Metric = m }, label = { Text(m) }) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Rule Name") })
+                    Text("IF Metric:", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(metrics) { m -> FilterChip(selected = c1Metric == m, onClick = { c1Metric = m }, label = { Text(m) }) }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ConditionOperator.entries) { op ->
+                            FilterChip(selected = c1Op == op.name, onClick = { c1Op = op.name }, label = { Text(op.symbol) })
                         }
                     }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(ConditionOperator.entries) { op ->
-                                FilterChip(selected = c1Op == op.name, onClick = { c1Op = op.name }, label = { Text(op.symbol) })
-                            }
-                        }
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = c1Val,
-                            onValueChange = { c1Val = it },
-                            label = { Text("Threshold Value") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                        )
-                    }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(ConditionLogicalOp.entries) { lop ->
-                                FilterChip(selected = logicOp == lop.name, onClick = { logicOp = lop.name }, label = { Text(lop.name) })
-                            }
+                    OutlinedTextField(
+                        value = c1Val,
+                        onValueChange = { c1Val = it },
+                        label = { Text("Threshold Value") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ConditionLogicalOp.entries) { lop ->
+                            FilterChip(selected = logicOp == lop.name, onClick = { logicOp = lop.name }, label = { Text(lop.name) })
                         }
                     }
                     if (logicOp != ConditionLogicalOp.NONE.name) {
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(metrics) { m -> FilterChip(selected = c2Metric == m, onClick = { c2Metric = m }, label = { Text(m) }) }
-                            }
-                        }
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(ConditionOperator.entries) { op ->
-                                    FilterChip(selected = c2Op == op.name, onClick = { c2Op = op.name }, label = { Text(op.symbol) })
-                                }
-                            }
-                        }
-                        item {
-                            OutlinedTextField(
-                                value = c2Val,
-                                onValueChange = { c2Val = it },
-                                label = { Text("Condition 2 Value") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                            )
-                        }
-                    }
-                    item { Text("THEN Target & Action:", style = MaterialTheme.typography.labelMedium) }
-                    item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(listOf(RuleTargetField.FINAL_SAVINGS, RuleTargetField.EXTRA_BUDGET)) { tf ->
-                                FilterChip(selected = targetField == tf.name, onClick = { targetField = tf.name }, label = { Text(tf.name) })
-                            }
+                            items(metrics) { m -> FilterChip(selected = c2Metric == m, onClick = { c2Metric = m }, label = { Text(m) }) }
                         }
-                    }
-                    item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(RuleActionOp.entries) { ao ->
-                                FilterChip(selected = actionOp == ao.name, onClick = { actionOp = ao.name }, label = { Text(ao.symbol) })
+                            items(ConditionOperator.entries) { op ->
+                                FilterChip(selected = c2Op == op.name, onClick = { c2Op = op.name }, label = { Text(op.symbol) })
                             }
                         }
-                    }
-                    item {
                         OutlinedTextField(
-                            value = actionVal,
-                            onValueChange = { actionVal = it },
-                            label = { Text("Action Value / %") },
+                            value = c2Val,
+                            onValueChange = { c2Val = it },
+                            label = { Text("Condition 2 Value") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                         )
                     }
+                    Text("THEN Target & Action:", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(RuleTargetField.FINAL_SAVINGS, RuleTargetField.EXTRA_BUDGET)) { tf ->
+                            FilterChip(selected = targetField == tf.name, onClick = { targetField = tf.name }, label = { Text(tf.name) })
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(RuleActionOp.entries) { ao ->
+                            FilterChip(selected = actionOp == ao.name, onClick = { actionOp = ao.name }, label = { Text(ao.symbol) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = actionVal,
+                        onValueChange = { actionVal = it },
+                        label = { Text("Action Value / %") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
                 }
             },
             confirmButton = {

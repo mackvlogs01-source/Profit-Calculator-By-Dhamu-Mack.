@@ -428,17 +428,26 @@ object PdfReportGenerator {
     fun renderPdfPagesToBitmaps(file: File): List<Bitmap> {
         if (!file.exists()) return emptyList()
         val bitmaps = mutableListOf<Bitmap>()
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
-                for (i in 0 until renderer.pageCount) {
-                    renderer.openPage(i).use { page ->
-                        val bmp = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmaps.add(bmp)
+        try {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val maxPages = minOf(renderer.pageCount, 20)
+                    for (i in 0 until maxPages) {
+                        renderer.openPage(i).use { page ->
+                            val w = ((page.width * 3) / 2).coerceAtLeast(1)
+                            val h = ((page.height * 3) / 2).coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmaps.add(bmp)
+                        }
                     }
                 }
             }
+        } catch (oom: OutOfMemoryError) {
+            CrashLogger.recordError(null, "PdfReportGenerator", "Out of memory rendering PDF preview", oom)
+        } catch (t: Throwable) {
+            CrashLogger.recordError(null, "PdfReportGenerator", "Failed rendering PDF preview", t)
         }
         return bitmaps
     }
@@ -468,14 +477,23 @@ object PdfReportGenerator {
     }
 
     fun sharePdf(context: Context, pdfFile: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pdfFile)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Dhamu Budget Financial Report")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pdfFile)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Dhamu Budget Financial Report")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "Share PDF Report").apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
+        } catch (t: Throwable) {
+            CrashLogger.recordError(context, "PdfReportGenerator", "Unable to share PDF", t)
         }
-        context.startActivity(Intent.createChooser(intent, "Share PDF Report"))
     }
 
     fun printPdf(context: Context, pdfFile: File, jobName: String) {

@@ -184,16 +184,25 @@ object BackupManager {
     }
 
     fun writeAndShareFile(context: Context, fileName: String, content: String, mimeType: String) {
-        val dir = File(context.cacheDir, "backups").apply { mkdirs() }
-        val file = File(dir, fileName)
-        file.writeText(content, Charsets.UTF_8)
-        val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Dhamu Budget Export - $fileName")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val dir = File(context.cacheDir, "backups").apply { mkdirs() }
+            val file = File(dir, fileName)
+            file.writeText(content, Charsets.UTF_8)
+            val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Dhamu Budget Export - $fileName")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "Share Export").apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
+        } catch (t: Throwable) {
+            CrashLogger.recordError(context, "BackupManager", "Failed to share export file $fileName", t)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Export"))
     }
 }

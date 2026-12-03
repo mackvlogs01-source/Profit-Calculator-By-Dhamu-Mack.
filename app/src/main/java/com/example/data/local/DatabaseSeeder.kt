@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.withTransaction
 import com.example.domain.engine.FinancialRuleEngine
 import com.example.domain.model.DateUtils
 import com.example.domain.model.ExpenseFrequency
@@ -7,49 +8,75 @@ import com.example.domain.model.ExpenseType
 import com.example.domain.model.IncomeFrequency
 import com.example.domain.model.NotificationType
 import com.example.domain.model.RuleScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object DatabaseSeeder {
 
+    private val seedMutex = Mutex()
+
     suspend fun seedInitialDataIfEmpty(db: DhamuDatabase, settingsDataStore: SettingsDataStore? = null) {
-        val existingRules = db.ruleSetDao().getAllRuleSets()
-        if (existingRules.isNotEmpty()) return
+        seedMutex.withLock {
+            var seededFresh = false
+            db.withTransaction {
+                val existingRules = db.ruleSetDao().getAllRuleSets()
+                if (existingRules.isNotEmpty()) {
+                    // Idempotently ensure baseline wallet/notification rows exist without overwriting user data
+                    if (db.notificationAndWalletDao().getWalletBalance() == null) {
+                        db.notificationAndWalletDao().insertOrReplaceWallet(
+                            WalletBalanceEntity(
+                                id = 1,
+                                openingCashBalance = 400.0,
+                                currentCashAdjustment = 0.0,
+                                note = "Original ₹400 cash balance kept separate from monthly budget records",
+                                updatedAtIso = "2026-12-02"
+                            )
+                        )
+                    }
+                    if (db.notificationAndWalletDao().getNotificationConfigs().isEmpty()) {
+                        defaultNotificationConfigs().forEach {
+                            db.notificationAndWalletDao().insertOrReplaceConfig(it)
+                        }
+                    }
+                    return@withTransaction
+                }
 
-        // 1. Default Version 1 Financial Rule Set
-        val defaultRuleSet = FinancialRuleSetEntity(
-            versionNumber = 1,
-            effectiveFromMonth = "2026-12",
-            applyScope = RuleScope.ALL_MONTHS.name,
-            createdAtIso = "2026-12-02",
-            note = "Initial default rules (Tiffin ₹75×2, 50% savings, ₹150 protected reserve)",
-            tiffinPrice = 75.0,
-            tiffinsPerDay = 2,
-            maxPayableDaysPerPayment = 15,
-            additionalIncomePerPayment = 400.0,
-            paymentDay1 = 7,
-            paymentDay2 = 17,
-            defaultMonthlyCancelledTiffins = 7,
-            savingsPercentage = 50.0,
-            minBasicSavings = 100.0,
-            maxBasicSavings = 1000.0,
-            savingsRoundingMultiple = 100.0,
-            savingsTargetMultiple = 500.0,
-            maxAdjustmentTransfer = 200.0,
-            protectedReserve = 150.0,
-            maxExtraExpenseBudget = 1000.0,
-            isActive = true
-        )
-        db.ruleSetDao().insertRuleSet(defaultRuleSet)
+                // 1. Default Version 1 Financial Rule Set
+                val defaultRuleSet = FinancialRuleSetEntity(
+                    versionNumber = 1,
+                    effectiveFromMonth = "2026-12",
+                    applyScope = RuleScope.ALL_MONTHS.name,
+                    createdAtIso = "2026-12-02",
+                    note = "Initial default rules (Tiffin ₹75×2, 50% savings, ₹150 protected reserve)",
+                    tiffinPrice = 75.0,
+                    tiffinsPerDay = 2,
+                    maxPayableDaysPerPayment = 15,
+                    additionalIncomePerPayment = 400.0,
+                    paymentDay1 = 7,
+                    paymentDay2 = 17,
+                    defaultMonthlyCancelledTiffins = 7,
+                    savingsPercentage = 50.0,
+                    minBasicSavings = 100.0,
+                    maxBasicSavings = 1000.0,
+                    savingsRoundingMultiple = 100.0,
+                    savingsTargetMultiple = 500.0,
+                    maxAdjustmentTransfer = 200.0,
+                    protectedReserve = 150.0,
+                    maxExtraExpenseBudget = 1000.0,
+                    isActive = true
+                )
+                db.ruleSetDao().insertRuleSet(defaultRuleSet)
 
-        // 2. Separate Opening Cash Balance (₹400)
-        db.notificationAndWalletDao().insertOrReplaceWallet(
-            WalletBalanceEntity(
-                id = 1,
-                openingCashBalance = 400.0,
-                currentCashAdjustment = 0.0,
-                note = "Original ₹400 cash balance kept separate from monthly budget records",
-                updatedAtIso = "2026-12-02"
-            )
-        )
+                // 2. Separate Opening Cash Balance (₹400)
+                db.notificationAndWalletDao().insertOrReplaceWallet(
+                    WalletBalanceEntity(
+                        id = 1,
+                        openingCashBalance = 400.0,
+                        currentCashAdjustment = 0.0,
+                        note = "Original ₹400 cash balance kept separate from monthly budget records",
+                        updatedAtIso = "2026-12-02"
+                    )
+                )
 
         // 3. Default Income Source: Father (Tiffin Cycle)
         val fatherSourceId = db.incomeDao().insertSource(
@@ -281,18 +308,32 @@ object DatabaseSeeder {
             )
         }
 
-        // 6. Seed 7 configurable Notification rules
-        val notifDefaults = listOf(
-            NotificationConfigEntity(typeId = NotificationType.UPCOMING_INCOME.id, title = "Upcoming Income Dates", hour = 9, minute = 0, daysBefore = 1),
-            NotificationConfigEntity(typeId = NotificationType.UPCOMING_EXPENSE.id, title = "Upcoming Expense Payments", hour = 9, minute = 30, daysBefore = 1),
-            NotificationConfigEntity(typeId = NotificationType.OVERDUE_PAYMENT.id, title = "Overdue Payment Alerts", hour = 10, minute = 0, daysBefore = 0),
-            NotificationConfigEntity(typeId = NotificationType.RECURRING_EXPENSE.id, title = "Recurring Expense Reminders", hour = 8, minute = 30, daysBefore = 0),
-            NotificationConfigEntity(typeId = NotificationType.MONTHLY_REPORT.id, title = "Monthly Report Generation", hour = 20, minute = 0, daysBefore = 0),
-            NotificationConfigEntity(typeId = NotificationType.SAVINGS_MILESTONE.id, title = "Savings Milestones", hour = 19, minute = 0, daysBefore = 0),
-            NotificationConfigEntity(typeId = NotificationType.EXTRA_BUDGET_LIMIT.id, title = "Extra Expense Budget Limits", hour = 18, minute = 0, daysBefore = 0)
-        )
-        notifDefaults.forEach { db.notificationAndWalletDao().insertOrReplaceConfig(it) }
-
-        settingsDataStore?.markSeeded()
+                // 6. Seed 7 configurable Notification rules
+                defaultNotificationConfigs().forEach { db.notificationAndWalletDao().insertOrReplaceConfig(it) }
+                seededFresh = true
+            }
+            if (seededFresh) {
+                settingsDataStore?.markSeeded()
+            }
+        }
     }
+
+    suspend fun resetAndReseedDefaults(db: DhamuDatabase, settingsDataStore: SettingsDataStore? = null) {
+        seedMutex.withLock {
+            db.withTransaction {
+                db.clearAllTables()
+            }
+        }
+        seedInitialDataIfEmpty(db, settingsDataStore)
+    }
+
+    private fun defaultNotificationConfigs(): List<NotificationConfigEntity> = listOf(
+        NotificationConfigEntity(typeId = NotificationType.UPCOMING_INCOME.id, title = "Upcoming Income Dates", hour = 9, minute = 0, daysBefore = 3),
+        NotificationConfigEntity(typeId = NotificationType.UPCOMING_EXPENSE.id, title = "Upcoming Expense Payments", hour = 9, minute = 30, daysBefore = 3),
+        NotificationConfigEntity(typeId = NotificationType.OVERDUE_PAYMENT.id, title = "Overdue Payment Alerts", hour = 10, minute = 0, daysBefore = 0),
+        NotificationConfigEntity(typeId = NotificationType.RECURRING_EXPENSE.id, title = "Recurring Expense Reminders", hour = 8, minute = 30, daysBefore = 0),
+        NotificationConfigEntity(typeId = NotificationType.MONTHLY_REPORT.id, title = "Monthly Report Generation", hour = 20, minute = 0, daysBefore = 0),
+        NotificationConfigEntity(typeId = NotificationType.SAVINGS_MILESTONE.id, title = "Savings Milestones", hour = 19, minute = 0, daysBefore = 0),
+        NotificationConfigEntity(typeId = NotificationType.EXTRA_BUDGET_LIMIT.id, title = "Extra Expense Budget Limits", hour = 18, minute = 0, daysBefore = 0)
+    )
 }

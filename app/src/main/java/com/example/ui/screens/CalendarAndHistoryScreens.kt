@@ -170,16 +170,16 @@ fun MonthlyCalendarScreen(
                 Text("No scheduled transactions on this date.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            items(dayIncomes) { inc ->
+            items(dayIncomes, key = { "cal_inc_${it.id}" }) { inc ->
                 CalendarEventCard("Income: ${inc.sourceName}", inc.expectedAmount, inc.status, fin.income)
             }
-            items(dayExpenses) { exp ->
+            items(dayExpenses, key = { "cal_exp_${it.id}" }) { exp ->
                 CalendarEventCard("Expense: ${exp.title}", exp.amountDue, exp.status, fin.expense)
             }
-            items(dayExtras) { ext ->
+            items(dayExtras, key = { "cal_ext_${it.id}" }) { ext ->
                 CalendarEventCard("Extra: ${ext.title}", ext.amount, ext.category, fin.extra)
             }
-            items(dayCancels) { c ->
+            items(dayCancels, key = { "cal_can_${it.id}" }) { c ->
                 CalendarEventCard("Cancelled Tiffins (${c.cancelledCount})", 0.0, c.note, MaterialTheme.colorScheme.secondary)
             }
         }

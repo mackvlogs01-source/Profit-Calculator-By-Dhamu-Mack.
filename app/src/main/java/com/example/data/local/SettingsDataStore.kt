@@ -1,19 +1,33 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ThemeMode
+import com.example.service.CrashLogger
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import java.security.MessageDigest
 
-private val Context.dataStore by preferencesDataStore(name = "dhamu_budget_prefs")
+private val Context.dataStore by preferencesDataStore(
+    name = "dhamu_budget_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { ex ->
+        CrashLogger.recordError(null, "SettingsDataStore", "Corrupt preferences recovered", ex)
+        emptyPreferences()
+    }
+)
+
+const val DEFAULT_PROFILE_FULL_NAME = "Machhi Dharmendrakumar Shankarbhai"
 
 data class UserPreferences(
+    val fullName: String = DEFAULT_PROFILE_FULL_NAME,
     val language: AppLanguage = AppLanguage.GUJARATI,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val currencySymbol: String = "₹",
@@ -28,6 +42,7 @@ data class UserPreferences(
 class SettingsDataStore(private val context: Context) {
 
     private object Keys {
+        val FULL_NAME = stringPreferencesKey("profile_full_name")
         val LANGUAGE = stringPreferencesKey("language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val CURRENCY_SYMBOL = stringPreferencesKey("currency_symbol")
@@ -39,20 +54,36 @@ class SettingsDataStore(private val context: Context) {
         val HAS_SEEDED = booleanPreferencesKey("has_seeded_initial_data")
     }
 
-    val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
-        val langCode = prefs[Keys.LANGUAGE] ?: AppLanguage.GUJARATI.code
-        val themeCode = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.code
-        UserPreferences(
-            language = AppLanguage.entries.firstOrNull { it.code == langCode } ?: AppLanguage.GUJARATI,
-            themeMode = ThemeMode.entries.firstOrNull { it.code == themeCode } ?: ThemeMode.SYSTEM,
-            currencySymbol = prefs[Keys.CURRENCY_SYMBOL] ?: "₹",
-            defaultStartMonth = prefs[Keys.DEFAULT_START_MONTH] ?: "2026-12",
-            pinEnabled = prefs[Keys.PIN_ENABLED] ?: false,
-            pinHash = prefs[Keys.PIN_HASH] ?: "",
-            biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
-            notificationsMasterEnabled = prefs[Keys.NOTIFICATIONS_MASTER] ?: true,
-            hasSeededInitialData = prefs[Keys.HAS_SEEDED] ?: false
-        )
+    val preferences: Flow<UserPreferences> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                CrashLogger.recordError(context, "SettingsDataStore", "IO error reading preferences", exception)
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            val langCode = prefs[Keys.LANGUAGE] ?: AppLanguage.GUJARATI.code
+            val themeCode = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.code
+            val storedName = prefs[Keys.FULL_NAME]?.takeIf { it.isNotBlank() } ?: DEFAULT_PROFILE_FULL_NAME
+            UserPreferences(
+                fullName = storedName,
+                language = AppLanguage.entries.firstOrNull { it.code == langCode } ?: AppLanguage.GUJARATI,
+                themeMode = ThemeMode.entries.firstOrNull { it.code == themeCode } ?: ThemeMode.SYSTEM,
+                currencySymbol = prefs[Keys.CURRENCY_SYMBOL] ?: "₹",
+                defaultStartMonth = prefs[Keys.DEFAULT_START_MONTH] ?: "2026-12",
+                pinEnabled = prefs[Keys.PIN_ENABLED] ?: false,
+                pinHash = prefs[Keys.PIN_HASH] ?: "",
+                biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+                notificationsMasterEnabled = prefs[Keys.NOTIFICATIONS_MASTER] ?: true,
+                hasSeededInitialData = prefs[Keys.HAS_SEEDED] ?: false
+            )
+        }
+
+    suspend fun setFullName(name: String) {
+        val cleaned = name.trim().ifBlank { DEFAULT_PROFILE_FULL_NAME }
+        context.dataStore.edit { it[Keys.FULL_NAME] = cleaned }
     }
 
     suspend fun setLanguage(language: AppLanguage) {

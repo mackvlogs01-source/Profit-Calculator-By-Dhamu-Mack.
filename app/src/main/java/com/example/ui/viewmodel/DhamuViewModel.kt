@@ -26,27 +26,41 @@ import com.example.domain.engine.SavingsCalculationResult
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.DateUtils
 import com.example.domain.model.ExpenseStatus
+import com.example.domain.model.IstClockUtils
 import com.example.domain.model.ThemeMode
 import com.example.service.BackupManager
+import com.example.service.CrashLogger
 import com.example.service.PdfReportGenerator
 import com.example.service.PdfReportInput
 import com.example.service.PdfReportSections
 import com.example.service.ReminderNotifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
+import java.time.ZonedDateTime
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 data class DashboardUiState(
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
     val selectedMonthKey: String = "2026-12",
     val currentSnapshot: MonthlySnapshotEntity? = null,
     val previousSnapshot: MonthlySnapshotEntity? = null,
@@ -98,14 +112,46 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     private val _pdfState = MutableStateFlow(PdfPreviewState())
     val pdfState: StateFlow<PdfPreviewState> = _pdfState.asStateFlow()
 
+    private val _isInitialized = MutableStateFlow(false)
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    private val _istNow = MutableStateFlow(IstClockUtils.nowIst())
+    val istNow: StateFlow<ZonedDateTime> = _istNow.asStateFlow()
+
     private var lockCheckedOnce = false
 
+    private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            CrashLogger.recordError(
+                app,
+                "DhamuViewModel",
+                throwable.message ?: "Coroutine operation failed",
+                throwable
+            )
+            _pdfState.value = _pdfState.value.copy(isGenerating = false)
+            val readable = throwable.localizedMessage ?: throwable.javaClass.simpleName
+            _errorMessage.value = readable
+            _statusMessage.value = "Operation error: $readable"
+        }
+    }
+
+    private fun launchSafe(
+        context: CoroutineContext = EmptyCoroutineContext,
+        block: suspend CoroutineScope.() -> Unit
+    ) {
+        viewModelScope.launch(context + coroutineExceptionHandler, block = block)
+    }
+
     init {
-        viewModelScope.launch {
-            repo.ensureSeeded()
-            repo.ensureAndRecalculateMonth("2026-12")
-            repo.ensureAndRecalculateMonth("2027-01")
-            prefsStore.preferences.collect { prefs ->
+        launchSafe {
+            try {
+                val prefs = try {
+                    prefsStore.preferences.first()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    CrashLogger.recordError(app, "DhamuViewModel", "Failed reading initial preferences", t)
+                    UserPreferences()
+                }
                 if (!lockCheckedOnce) {
                     lockCheckedOnce = true
                     if (prefs.pinEnabled) {
@@ -113,6 +159,20 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _selectedMonthKey.value = prefs.defaultStartMonth
                 }
+                repo.ensureSeeded()
+                repo.ensureAndRecalculateMonth("2026-12")
+                repo.ensureAndRecalculateMonth("2027-01")
+                if (prefs.defaultStartMonth != "2026-12" && prefs.defaultStartMonth != "2027-01") {
+                    repo.ensureAndRecalculateMonth(prefs.defaultStartMonth)
+                }
+            } finally {
+                _isInitialized.value = true
+            }
+        }
+        launchSafe {
+            while (isActive) {
+                _istNow.value = IstClockUtils.nowIst()
+                delay(1000L)
             }
         }
     }
@@ -130,20 +190,24 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     private val monthScopedExtra = _selectedMonthKey.flatMapLatest { repo.observeExtraExpensesForMonth(it) }
 
     val uiState: StateFlow<DashboardUiState> = combine(
-        _selectedMonthKey,
-        repo.allSnapshots,
-        monthScopedIncome,
-        repo.incomeSources,
-        monthScopedCancelled,
-        monthScopedExpenses,
-        repo.expenseDefinitions,
-        monthScopedExtra,
-        repo.allExtraActions,
-        repo.allRuleSets,
-        repo.customRules,
-        repo.notificationConfigs,
-        repo.walletBalance,
-        prefsStore.preferences
+        listOf(
+            _selectedMonthKey,
+            repo.allSnapshots,
+            monthScopedIncome,
+            repo.incomeSources,
+            monthScopedCancelled,
+            monthScopedExpenses,
+            repo.expenseDefinitions,
+            monthScopedExtra,
+            repo.allExtraActions,
+            repo.allRuleSets,
+            repo.customRules,
+            repo.notificationConfigs,
+            repo.walletBalance,
+            prefsStore.preferences,
+            _isInitialized,
+            _errorMessage
+        )
     ) { arr ->
         val monthKey = arr[0] as String
         @Suppress("UNCHECKED_CAST")
@@ -170,6 +234,8 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         val notifs = arr[11] as List<NotificationConfigEntity>
         val wallet = (arr[12] as? WalletBalanceEntity) ?: WalletBalanceEntity()
         val prefs = arr[13] as UserPreferences
+        val initialized = arr[14] as Boolean
+        val errorMsg = arr[15] as String?
 
         val currentSnap = snapshots.firstOrNull { it.monthKey == monthKey }
         val prevMonthKey = DateUtils.monthKey(DateUtils.parseMonthKey(monthKey).minusMonths(1))
@@ -193,6 +259,8 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         DashboardUiState(
+            isLoading = !initialized && snapshots.isEmpty(),
+            errorMessage = errorMsg,
             selectedMonthKey = monthKey,
             currentSnapshot = currentSnap,
             previousSnapshot = prevSnap,
@@ -213,23 +281,56 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             preferences = prefs,
             liveSavingsBreakdown = liveBreakdown
         )
+    }.catch { throwable ->
+        if (throwable is CancellationException) throw throwable
+        CrashLogger.recordError(app, "DhamuViewModel.uiState", "Dashboard state stream failed", throwable)
+        emit(
+            DashboardUiState(
+                isLoading = false,
+                errorMessage = throwable.localizedMessage ?: "Failed to load financial state"
+            )
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DashboardUiState()
+        initialValue = DashboardUiState(isLoading = true)
     )
 
-    val allIncomeEntriesFlow = repo.allIncomeEntries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val allExpenseOccurrencesFlow = repo.allExpenseOccurrences.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val allExtraExpensesFlow = repo.allExtraExpenses.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val allIncomeEntriesFlow = repo.allIncomeEntries
+        .catch { err ->
+            if (err is CancellationException) throw err
+            CrashLogger.recordError(app, "DhamuViewModel", "Error loading income history", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allExpenseOccurrencesFlow = repo.allExpenseOccurrences
+        .catch { err ->
+            if (err is CancellationException) throw err
+            CrashLogger.recordError(app, "DhamuViewModel", "Error loading expense history", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allExtraExpensesFlow = repo.allExtraExpenses
+        .catch { err ->
+            if (err is CancellationException) throw err
+            CrashLogger.recordError(app, "DhamuViewModel", "Error loading extra expense history", err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
 
+    fun clearErrorMessage() {
+        _errorMessage.value = null
+    }
+
     fun selectMonth(monthKey: String) {
         _selectedMonthKey.value = monthKey
-        viewModelScope.launch {
+        launchSafe {
             repo.ensureAndRecalculateMonth(monthKey)
         }
     }
@@ -241,14 +342,14 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Income ----
     fun updateCancelledTiffinsCount(count: Int) {
-        viewModelScope.launch {
+        launchSafe {
             repo.updateCancelledTiffinsForMonth(_selectedMonthKey.value, count.coerceAtLeast(0))
             _statusMessage.value = "Updated cancelled tiffins to $count"
         }
     }
 
     fun addCancelledTiffinLog(sourceId: Long, dateIso: String, count: Int, note: String) {
-        viewModelScope.launch {
+        launchSafe {
             val mk = dateIso.take(7)
             repo.addCancelledTiffinDateLog(
                 CancelledTiffinLogEntity(
@@ -264,32 +365,32 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteCancelledTiffinLog(log: CancelledTiffinLogEntity) {
-        viewModelScope.launch { repo.deleteCancelledTiffinDateLog(log) }
+        launchSafe { repo.deleteCancelledTiffinDateLog(log) }
     }
 
     fun saveIncomeSource(source: IncomeSourceEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.saveIncomeSource(source, _selectedMonthKey.value)
             _statusMessage.value = "Saved income source '${source.name}'"
         }
     }
 
     fun deleteIncomeSource(sourceId: Long) {
-        viewModelScope.launch {
+        launchSafe {
             repo.deleteIncomeSource(sourceId, _selectedMonthKey.value)
             _statusMessage.value = "Deleted income source"
         }
     }
 
     fun saveIncomeEntry(entry: IncomeEntryEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.saveIncomeEntry(entry)
             _statusMessage.value = "Saved income entry"
         }
     }
 
     fun deleteIncomeEntry(entry: IncomeEntryEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.deleteIncomeEntry(entry)
             _statusMessage.value = "Deleted income entry"
         }
@@ -297,33 +398,33 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Expenses ----
     fun saveExpenseDefinition(def: ExpenseDefinitionEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.saveExpenseDefinition(def, _selectedMonthKey.value)
             _statusMessage.value = "Saved expense '${def.name}'"
         }
     }
 
     fun togglePauseExpense(def: ExpenseDefinitionEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.togglePauseExpenseDefinition(def, _selectedMonthKey.value)
         }
     }
 
     fun deleteExpenseDefinition(defId: Long) {
-        viewModelScope.launch {
+        launchSafe {
             repo.deleteExpenseDefinition(defId, _selectedMonthKey.value)
             _statusMessage.value = "Deleted expense rule"
         }
     }
 
     fun updateExpenseOccurrence(occ: ExpenseOccurrenceEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.updateExpenseOccurrence(occ)
         }
     }
 
     fun markExpensePaid(occ: ExpenseOccurrenceEntity, amountPaid: Double, status: ExpenseStatus, note: String) {
-        viewModelScope.launch {
+        launchSafe {
             repo.updateExpenseOccurrence(
                 occ.copy(
                     amountPaid = amountPaid.coerceIn(0.0, occ.amountDue),
@@ -336,14 +437,14 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteExpenseOccurrence(occ: ExpenseOccurrenceEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.deleteExpenseOccurrence(occ)
             _statusMessage.value = "Deleted expense transaction"
         }
     }
 
     fun carryForwardUnpaidToNextMonth() {
-        viewModelScope.launch {
+        launchSafe {
             val current = _selectedMonthKey.value
             val next = DateUtils.monthKey(DateUtils.parseMonthKey(current).plusMonths(1))
             repo.ensureAndRecalculateMonth(next)
@@ -354,11 +455,11 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Savings & Extra Expenses ----
     fun toggleMonthLock(monthKey: String) {
-        viewModelScope.launch { repo.toggleLockMonth(monthKey) }
+        launchSafe { repo.toggleLockMonth(monthKey) }
     }
 
     fun addExtraExpense(title: String, amount: Double, dateIso: String, category: String, notes: String) {
-        viewModelScope.launch {
+        launchSafe {
             val mk = _selectedMonthKey.value
             repo.addExtraExpense(
                 ExtraExpenseEntity(
@@ -375,11 +476,11 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteExtraExpense(item: ExtraExpenseEntity) {
-        viewModelScope.launch { repo.deleteExtraExpense(item) }
+        launchSafe { repo.deleteExtraExpense(item) }
     }
 
     fun transferUnusedExtraToSavings(amount: Double) {
-        viewModelScope.launch {
+        launchSafe {
             repo.recordExtraBudgetAction(
                 ExtraBudgetActionEntity(
                     monthKey = _selectedMonthKey.value,
@@ -394,7 +495,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun carryForwardUnusedExtra(amount: Double) {
-        viewModelScope.launch {
+        launchSafe {
             val mk = _selectedMonthKey.value
             repo.recordExtraBudgetAction(
                 ExtraBudgetActionEntity(
@@ -417,7 +518,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         recalculateHistorical: Boolean,
         onResult: (RuleValidationResult) -> Unit
     ) {
-        viewModelScope.launch {
+        launchSafe {
             val res = repo.saveNewRuleSetVersion(newRuleSet, recalculateHistorical)
             if (res.isValid) {
                 _statusMessage.value = "Saved new rule version"
@@ -427,14 +528,14 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun activateRuleSetVersion(ruleSet: FinancialRuleSetEntity) {
-        viewModelScope.launch {
+        launchSafe {
             repo.activateRuleSetVersion(ruleSet, _selectedMonthKey.value)
             _statusMessage.value = "Activated Rule Version v${ruleSet.versionNumber}"
         }
     }
 
     fun saveCustomRule(rule: CustomRuleEntity, onResult: (RuleValidationResult) -> Unit) {
-        viewModelScope.launch {
+        launchSafe {
             val existing = uiState.value.customRules
             val res = repo.saveCustomRule(rule, existing, _selectedMonthKey.value)
             if (res.isValid) {
@@ -445,7 +546,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteCustomRule(ruleId: Long) {
-        viewModelScope.launch {
+        launchSafe {
             repo.deleteCustomRule(ruleId, _selectedMonthKey.value)
             _statusMessage.value = "Deleted custom rule"
         }
@@ -458,8 +559,8 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         endMonthKey: String,
         sections: PdfReportSections
     ) {
-        viewModelScope.launch {
-            _pdfState.value = _pdfState.value.copy(isGenerating = true, statusMessage = null)
+        launchSafe {
+            _pdfState.value = _pdfState.value.copy(isGenerating = true, previewPages = emptyList(), statusMessage = null)
             val result = withContext(Dispatchers.IO) {
                 val allSnaps = db.snapshotDao().getAllSnapshots().filter {
                     it.monthKey >= startMonthKey && it.monthKey <= endMonthKey
@@ -517,7 +618,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadGeneratedPdfToDownloads() {
         val file = _pdfState.value.generatedFile ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val uri = PdfReportGenerator.savePdfToDownloads(app, file, file.name)
             _statusMessage.value = if (uri != null) "Saved PDF to Downloads/DhamuBudget/${file.name}" else "Failed to save PDF"
         }
@@ -525,7 +626,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Backup & Restore ----
     fun exportBackupJsonToUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val json = BackupManager.exportJsonString(db)
             app.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
@@ -535,7 +636,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun shareBackupJson() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val json = BackupManager.exportJsonString(db)
             withContext(Dispatchers.Main) {
                 BackupManager.writeAndShareFile(
@@ -549,22 +650,25 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun restoreBackupJsonFromUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val raw = app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText()
             if (raw.isNullOrBlank()) {
                 _statusMessage.value = "Selected backup file is empty"
-                return@launch
+                return@launchSafe
             }
             val result = BackupManager.restoreFromJsonString(db, raw)
             _statusMessage.value = result.fold(
                 onSuccess = { count -> "Restored backup successfully ($count records)" },
-                onFailure = { err -> "Restore failed: ${err.message}" }
+                onFailure = { err ->
+                    CrashLogger.recordError(app, "DhamuViewModel", "Restore failed", err)
+                    "Restore failed: ${err.message}"
+                }
             )
         }
     }
 
     fun exportCsvToUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val csv = BackupManager.exportExcelCompatibleCsv(db)
             app.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(csv.toByteArray(Charsets.UTF_8))
@@ -574,7 +678,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun shareCsv() {
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafe(Dispatchers.IO) {
             val csv = BackupManager.exportExcelCompatibleCsv(db)
             withContext(Dispatchers.Main) {
                 BackupManager.writeAndShareFile(
@@ -587,35 +691,42 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Settings, Wallet, Notifications, Security ----
+    // ---- Settings, Profile, Wallet, Notifications, Security ----
+    fun setFullName(name: String) {
+        launchSafe {
+            prefsStore.setFullName(name)
+            _statusMessage.value = "Profile name updated"
+        }
+    }
+
     fun setLanguage(lang: AppLanguage) {
-        viewModelScope.launch { prefsStore.setLanguage(lang) }
+        launchSafe { prefsStore.setLanguage(lang) }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { prefsStore.setThemeMode(mode) }
+        launchSafe { prefsStore.setThemeMode(mode) }
     }
 
     fun setDefaultStartMonth(monthKey: String) {
-        viewModelScope.launch {
+        launchSafe {
             prefsStore.setDefaultStartMonth(monthKey)
             selectMonth(monthKey)
         }
     }
 
     fun updateWalletBalance(opening: Double, adjustment: Double, note: String) {
-        viewModelScope.launch {
+        launchSafe {
             repo.updateWalletBalance(opening, adjustment, note)
             _statusMessage.value = "Cash in hand balance updated"
         }
     }
 
     fun updateNotificationConfig(config: NotificationConfigEntity) {
-        viewModelScope.launch { repo.updateNotificationConfig(config) }
+        launchSafe { repo.updateNotificationConfig(config) }
     }
 
     fun setMasterNotifications(enabled: Boolean) {
-        viewModelScope.launch {
+        launchSafe {
             prefsStore.setNotificationsMasterEnabled(enabled)
             ReminderNotifier.schedulePeriodicReminders(app, enabled)
         }
@@ -627,14 +738,14 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPin(pin: String) {
-        viewModelScope.launch {
+        launchSafe {
             prefsStore.setPin(pin)
             _statusMessage.value = "PIN lock enabled"
         }
     }
 
     fun disablePin() {
-        viewModelScope.launch {
+        launchSafe {
             prefsStore.disablePin()
             _isUnlocked.value = true
             _statusMessage.value = "PIN lock disabled"
@@ -642,7 +753,7 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsStore.setBiometricEnabled(enabled) }
+        launchSafe { prefsStore.setBiometricEnabled(enabled) }
     }
 
     fun verifyPinAndUnlock(rawPin: String): Boolean {
@@ -656,13 +767,17 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetAllDataToDefaults() {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.clearAllTables()
-            DatabaseSeeder.seedInitialDataIfEmpty(db, prefsStore)
+        launchSafe(Dispatchers.IO) {
+            DatabaseSeeder.resetAndReseedDefaults(db, prefsStore)
             _selectedMonthKey.value = "2026-12"
             repo.ensureAndRecalculateMonth("2026-12")
             repo.ensureAndRecalculateMonth("2027-01")
             _statusMessage.value = "All data reset to default December 2026 & January 2027 records"
         }
+    }
+
+    override fun onCleared() {
+        _pdfState.value = PdfPreviewState()
+        super.onCleared()
     }
 }

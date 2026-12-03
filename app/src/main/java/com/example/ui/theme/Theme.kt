@@ -25,6 +25,14 @@ data class FinanceSectionColors(
     val savingsContainer: Color,
     val extra: Color,
     val extraContainer: Color,
+    val dueUpcoming: Color,
+    val dueUpcomingContainer: Color,
+    val dueSoon: Color,
+    val dueSoonContainer: Color,
+    val dueToday: Color,
+    val dueTodayContainer: Color,
+    val dueOverdue: Color,
+    val dueOverdueContainer: Color,
     val isDark: Boolean
 )
 
@@ -38,6 +46,14 @@ val LocalFinanceColors = staticCompositionLocalOf {
         savingsContainer = SavingsContainerLight,
         extra = ExtraLight,
         extraContainer = ExtraContainerLight,
+        dueUpcoming = DueUpcomingLight,
+        dueUpcomingContainer = DueUpcomingContainerLight,
+        dueSoon = DueSoonOrangeLight,
+        dueSoonContainer = DueSoonOrangeContainerLight,
+        dueToday = DueTodayRedLight,
+        dueTodayContainer = DueTodayRedContainerLight,
+        dueOverdue = OverdueDarkRedLight,
+        dueOverdueContainer = OverdueDarkRedContainerLight,
         isDark = false
     )
 }
@@ -109,6 +125,14 @@ fun DhamuBudgetTheme(
             savingsContainer = SavingsContainerDark,
             extra = ExtraDark,
             extraContainer = ExtraContainerDark,
+            dueUpcoming = DueUpcomingDark,
+            dueUpcomingContainer = DueUpcomingContainerDark,
+            dueSoon = DueSoonOrangeDark,
+            dueSoonContainer = DueSoonOrangeContainerDark,
+            dueToday = DueTodayRedDark,
+            dueTodayContainer = DueTodayRedContainerDark,
+            dueOverdue = OverdueDarkRedDark,
+            dueOverdueContainer = OverdueDarkRedContainerDark,
             isDark = true
         )
     } else {
@@ -121,14 +145,24 @@ fun DhamuBudgetTheme(
             savingsContainer = SavingsContainerLight,
             extra = ExtraLight,
             extraContainer = ExtraContainerLight,
+            dueUpcoming = DueUpcomingLight,
+            dueUpcomingContainer = DueUpcomingContainerLight,
+            dueSoon = DueSoonOrangeLight,
+            dueSoonContainer = DueSoonOrangeContainerLight,
+            dueToday = DueTodayRedLight,
+            dueTodayContainer = DueTodayRedContainerLight,
+            dueOverdue = OverdueDarkRedLight,
+            dueOverdueContainer = OverdueDarkRedContainerLight,
             isDark = false
         )
     }
 
+    val typography = androidx.compose.runtime.remember(language) { buildAppTypography(language) }
+
     CompositionLocalProvider(LocalFinanceColors provides sectionColors) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildAppTypography(language),
+            typography = typography,
             shapes = AppShapes,
             content = content
         )

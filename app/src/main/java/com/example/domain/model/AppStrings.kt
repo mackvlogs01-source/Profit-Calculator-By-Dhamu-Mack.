@@ -62,7 +62,13 @@ data class LocalizedStrings(
     val insufficientFundsWarning: String,
     val unlockTitle: String,
     val enterPin: String,
-    val unlockWithBiometric: String
+    val unlockWithBiometric: String,
+    val profile: String,
+    val personalProfile: String,
+    val fullNameLabel: String,
+    val istTimezoneLabel: String,
+    val dueTodayLabel: String,
+    val upcomingLabel: String
 )
 
 object AppStrings {
@@ -129,7 +135,13 @@ object AppStrings {
             insufficientFundsWarning = "પૂરતું ભંડોળ ઉપલબ્ધ નથી! ખર્ચ આવક કરતાં વધુ છે અથવા સુરક્ષિત અનામત અસરગ્રસ્ત થાય છે.",
             unlockTitle = "ધમુ બજેટ અનલોક કરો",
             enterPin = "PIN દાખલ કરો",
-            unlockWithBiometric = "બાયોમેટ્રિક વડે અનલોક કરો"
+            unlockWithBiometric = "બાયોમેટ્રિક વડે અનલોક કરો",
+            profile = "પ્રોફાઇલ",
+            personalProfile = "વ્યક્તિગત પ્રોફાઇલ",
+            fullNameLabel = "પૂરું નામ",
+            istTimezoneLabel = "ભારતીય માનક સમય (IST)",
+            dueTodayLabel = "આજે બાકી",
+            upcomingLabel = "આગામી"
         )
 
         AppLanguage.ENGLISH -> LocalizedStrings(
@@ -194,7 +206,13 @@ object AppStrings {
             insufficientFundsWarning = "Insufficient funds available! Expenses exceed income or protected reserve is impacted.",
             unlockTitle = "Unlock Dhamu Budget",
             enterPin = "Enter PIN",
-            unlockWithBiometric = "Unlock with Biometric"
+            unlockWithBiometric = "Unlock with Biometric",
+            profile = "Profile",
+            personalProfile = "Personal Profile",
+            fullNameLabel = "Full Name",
+            istTimezoneLabel = "Indian Standard Time (IST)",
+            dueTodayLabel = "Due Today",
+            upcomingLabel = "Upcoming"
         )
 
         AppLanguage.HINDI -> LocalizedStrings(
@@ -259,7 +277,13 @@ object AppStrings {
             insufficientFundsWarning = "पर्याप्त धनराशि उपलब्ध नहीं है! खर्च आय से अधिक है या सुरक्षित रिजर्व प्रभावित है।",
             unlockTitle = "धमु बजट अनलॉक करें",
             enterPin = "PIN दर्ज करें",
-            unlockWithBiometric = "बायोमेट्रिक से अनलॉक करें"
+            unlockWithBiometric = "बायोमेट्रिक से अनलॉक करें",
+            profile = "प्रोफ़ाइल",
+            personalProfile = "व्यक्तिगत प्रोफ़ाइल",
+            fullNameLabel = "पूरा नाम",
+            istTimezoneLabel = "भारतीय मानक समय (IST)",
+            dueTodayLabel = "आज देय",
+            upcomingLabel = "आगामी"
         )
     }
 }

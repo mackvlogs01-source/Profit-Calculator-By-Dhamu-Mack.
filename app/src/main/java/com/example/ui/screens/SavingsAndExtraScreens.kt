@@ -144,9 +144,10 @@ fun SavingsManagerScreen(
             }
         }
 
-        if ((snap?.deficitAmount ?: 0.0) > 0.0) {
+        val deficitAmt = snap?.deficitAmount ?: 0.0
+        if (deficitAmt > 0.0) {
             item {
-                WarningBanner("${strings.deficit}: ${CurrencyUtils.formatRupees(snap!!.deficitAmount)}. Savings skipped to avoid negative balance.")
+                WarningBanner("${strings.deficit}: ${CurrencyUtils.formatRupees(deficitAmt)}. Savings skipped to avoid negative balance.")
             }
         }
 

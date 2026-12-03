@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.data.local.CancelledTiffinLogEntity
 import com.example.data.local.CustomRuleEntity
 import com.example.data.local.DatabaseSeeder
@@ -21,12 +22,16 @@ import com.example.domain.model.DateUtils
 import com.example.domain.model.ExpenseStatus
 import com.example.domain.model.RuleScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 
 class FinanceRepository(
     private val db: DhamuDatabase,
     private val settingsDataStore: SettingsDataStore? = null
 ) {
+    private val monthMutex = Mutex()
+
     val allRuleSets: Flow<List<FinancialRuleSetEntity>> = db.ruleSetDao().observeAllRuleSets()
     val customRules: Flow<List<CustomRuleEntity>> = db.customRuleDao().observeAll()
     val incomeSources: Flow<List<IncomeSourceEntity>> = db.incomeDao().observeSources()
@@ -61,35 +66,39 @@ class FinanceRepository(
 
     /**
      * Ensures income & expense occurrences exist for [monthKey] if it hasn't been populated yet,
-     * and computes/updates the monthly snapshot using the applicable rule version.
+     * and computes/updates the monthly snapshot using the applicable rule version atomically.
      */
     suspend fun ensureAndRecalculateMonth(monthKey: String, forceRecalculateLocked: Boolean = false) {
         ensureSeeded()
-        val ruleSet = resolveRuleSetForMonth(monthKey)
-        val customRulesList = db.customRuleDao().getAll()
+        monthMutex.withLock {
+            db.withTransaction {
+                val ruleSet = resolveRuleSetForMonth(monthKey)
+                val customRulesList = db.customRuleDao().getAll()
 
-        // Generate missing income entries for active sources without duplicating
-        val existingIncome = db.incomeDao().getEntriesForMonth(monthKey)
-        if (existingIncome.isEmpty()) {
-            val sources = db.incomeDao().getSources()
-            sources.filter { it.isActive }.forEach { src ->
-                val generated = FinancialRuleEngine.generateIncomeEntriesForMonth(src, monthKey, ruleSet)
-                generated.forEach { entry ->
-                    db.incomeDao().insertEntryIgnore(entry)
+                // Generate missing income entries for active sources without duplicating
+                val existingIncome = db.incomeDao().getEntriesForMonth(monthKey)
+                if (existingIncome.isEmpty()) {
+                    val sources = db.incomeDao().getSources()
+                    sources.filter { it.isActive }.forEach { src ->
+                        val generated = FinancialRuleEngine.generateIncomeEntriesForMonth(src, monthKey, ruleSet)
+                        generated.forEach { entry ->
+                            db.incomeDao().insertEntryIgnore(entry)
+                        }
+                    }
                 }
+
+                // Generate missing expense occurrences for active definitions without duplicating
+                val defs = db.expenseDao().getDefinitions()
+                defs.filter { !it.isPaused }.forEach { def ->
+                    val generated = FinancialRuleEngine.generateExpenseOccurrencesForMonth(def, monthKey)
+                    generated.forEach { occ ->
+                        db.expenseDao().insertOccurrenceIgnore(occ)
+                    }
+                }
+
+                recalculateSnapshotInternal(monthKey, ruleSet, customRulesList, forceRecalculateLocked)
             }
         }
-
-        // Generate missing expense occurrences for active definitions without duplicating
-        val defs = db.expenseDao().getDefinitions()
-        defs.filter { !it.isPaused }.forEach { def ->
-            val generated = FinancialRuleEngine.generateExpenseOccurrencesForMonth(def, monthKey)
-            generated.forEach { occ ->
-                db.expenseDao().insertOccurrenceIgnore(occ)
-            }
-        }
-
-        recalculateSnapshotInternal(monthKey, ruleSet, customRulesList, forceRecalculateLocked)
     }
 
     suspend fun resolveRuleSetForMonth(monthKey: String): FinancialRuleSetEntity {
@@ -110,9 +119,13 @@ class FinanceRepository(
     }
 
     suspend fun recalculateSnapshot(monthKey: String, forceRecalculate: Boolean = true) {
-        val ruleSet = resolveRuleSetForMonth(monthKey)
-        val custom = db.customRuleDao().getAll()
-        recalculateSnapshotInternal(monthKey, ruleSet, custom, forceRecalculate)
+        monthMutex.withLock {
+            db.withTransaction {
+                val ruleSet = resolveRuleSetForMonth(monthKey)
+                val custom = db.customRuleDao().getAll()
+                recalculateSnapshotInternal(monthKey, ruleSet, custom, forceRecalculate)
+            }
+        }
     }
 
     private suspend fun recalculateSnapshotInternal(

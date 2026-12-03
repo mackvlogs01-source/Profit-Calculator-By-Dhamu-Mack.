@@ -8,13 +8,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -54,10 +57,13 @@ import com.example.data.local.ExpenseOccurrenceEntity
 import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
+import com.example.domain.model.DueDateTracker
 import com.example.domain.model.ExpenseFrequency
 import com.example.domain.model.ExpenseStatus
 import com.example.domain.model.ExpenseType
+import com.example.domain.model.IstClockUtils
 import com.example.ui.components.DeleteConfirmDialog
+import com.example.ui.components.DueDateStatusPill
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
@@ -67,6 +73,7 @@ import java.time.LocalDate
 @Composable
 fun ExpenseManagerScreen(
     state: DashboardUiState,
+    todayIst: LocalDate = IstClockUtils.todayIst(),
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectMonth: (String) -> Unit,
@@ -93,12 +100,18 @@ fun ExpenseManagerScreen(
     val totalPending = (totalDue - totalPaid).coerceAtLeast(0.0)
 
     val filteredOccs = remember(activeOccs, filterTab) {
-        when (filterTab) {
+        val base = when (filterTab) {
             "ONE_TIME" -> activeOccs.filter { it.expenseType == ExpenseType.ONE_TIME.name }
             "RECURRING" -> activeOccs.filter { it.expenseType == ExpenseType.RECURRING.name }
             "UNPAID" -> activeOccs.filter { it.status in listOf("PENDING", "PARTIAL", "OVERDUE") }
             else -> activeOccs
         }
+        base.sortedWith(
+            compareBy<ExpenseOccurrenceEntity> {
+                it.status == ExpenseStatus.PAID.name || it.status == ExpenseStatus.CANCELLED.name
+            }.thenBy { DateUtils.parseDisplayOrIso(it.dueDateIso) ?: LocalDate.MAX }
+                .thenBy { it.dueDateIso }
+        )
     }
 
     Scaffold(
@@ -194,7 +207,7 @@ fun ExpenseManagerScreen(
             }
 
             if (filterTab == "RULES") {
-                items(state.expenseDefinitions, key = { it.id }) { def ->
+                items(state.expenseDefinitions, key = { "def_${it.id}" }) { def ->
                     Card(shape = RoundedCornerShape(16.dp)) {
                         Row(
                             modifier = Modifier
@@ -235,7 +248,14 @@ fun ExpenseManagerScreen(
                     }
                 }
             } else {
-                items(filteredOccs, key = { it.id }) { occ ->
+                items(filteredOccs, key = { "occ_${it.id}" }) { occ ->
+                    val dueStatus = DueDateTracker.evaluate(
+                        targetDateIso = occ.dueDateIso,
+                        isPaidOrReceived = occ.status == ExpenseStatus.PAID.name,
+                        isCancelled = occ.status == ExpenseStatus.CANCELLED.name,
+                        explicitOverdue = occ.status == ExpenseStatus.OVERDUE.name,
+                        todayIst = todayIst
+                    )
                     Card(shape = RoundedCornerShape(16.dp)) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
@@ -243,13 +263,18 @@ fun ExpenseManagerScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(occ.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
                                         "Due: ${DateUtils.formatDisplay(occ.dueDateIso)} • ${occ.expenseType} • ${occ.status}" +
                                             if (occ.isCarriedForward) " (Carried from ${occ.originalMonthKey})" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    DueDateStatusPill(
+                                        status = dueStatus,
+                                        language = state.preferences.language,
+                                        isIncome = false
                                     )
                                     if (occ.notes.isNotBlank()) {
                                         Text(occ.notes, style = MaterialTheme.typography.bodySmall)
@@ -325,63 +350,59 @@ fun ExpenseManagerScreen(
             onDismissRequest = { editingDef = null },
             title = { Text(if (def.id == 0L) "Add Expense" else "Edit Expense") },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }) }
-                    item {
-                        OutlinedTextField(
-                            value = amount,
-                            onValueChange = { amount = it },
-                            label = { Text("Amount (₹)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                        )
-                    }
-                    item { OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }) }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExpenseType.entries.forEach { t ->
-                                FilterChip(
-                                    selected = type == t,
-                                    onClick = {
-                                        type = t
-                                        freq = if (t == ExpenseType.ONE_TIME) ExpenseFrequency.ONCE else ExpenseFrequency.MONTHLY_ON_DAY
-                                    },
-                                    label = { Text(if (t == ExpenseType.ONE_TIME) "Type A: One-Time" else "Type B: Recurring") }
-                                )
-                            }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") })
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it },
+                        label = { Text("Amount (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExpenseType.entries.forEach { t ->
+                            FilterChip(
+                                selected = type == t,
+                                onClick = {
+                                    type = t
+                                    freq = if (t == ExpenseType.ONE_TIME) ExpenseFrequency.ONCE else ExpenseFrequency.MONTHLY_ON_DAY
+                                },
+                                label = { Text(if (t == ExpenseType.ONE_TIME) "Type A: One-Time" else "Type B: Recurring") }
+                            )
                         }
                     }
                     if (type == ExpenseType.RECURRING) {
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(ExpenseFrequency.entries.filter { it != ExpenseFrequency.ONCE }) { f ->
-                                    FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(f.name) })
-                                }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ExpenseFrequency.entries.filter { it != ExpenseFrequency.ONCE }) { f ->
+                                FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(f.name) })
                             }
                         }
                         if (freq == ExpenseFrequency.EVERY_N_DAYS || freq == ExpenseFrequency.CUSTOM_INTERVAL) {
-                            item {
-                                OutlinedTextField(
-                                    value = intervalDays,
-                                    onValueChange = { intervalDays = it.filter(Char::isDigit) },
-                                    label = { Text("Interval (Days)") }
-                                )
-                            }
+                            OutlinedTextField(
+                                value = intervalDays,
+                                onValueChange = { intervalDays = it.filter(Char::isDigit) },
+                                label = { Text("Interval (Days)") }
+                            )
                         }
                         if (freq == ExpenseFrequency.MONTHLY_ON_DAY) {
-                            item {
-                                OutlinedTextField(
-                                    value = dayOfMonth,
-                                    onValueChange = { dayOfMonth = it.filter(Char::isDigit) },
-                                    label = { Text("Day of Month (1–31)") }
-                                )
-                            }
+                            OutlinedTextField(
+                                value = dayOfMonth,
+                                onValueChange = { dayOfMonth = it.filter(Char::isDigit) },
+                                label = { Text("Day of Month (1–31)") }
+                            )
                         }
                     }
-                    item { OutlinedTextField(value = startDateTxt, onValueChange = { startDateTxt = it }, label = { Text("Start / Due Date (DD-MM-YYYY)") }) }
+                    OutlinedTextField(value = startDateTxt, onValueChange = { startDateTxt = it }, label = { Text("Start / Due Date (DD-MM-YYYY)") })
                     if (type == ExpenseType.RECURRING) {
-                        item { OutlinedTextField(value = endDateTxt, onValueChange = { endDateTxt = it }, label = { Text("End Date (optional DD-MM-YYYY)") }) }
+                        OutlinedTextField(value = endDateTxt, onValueChange = { endDateTxt = it }, label = { Text("End Date (optional DD-MM-YYYY)") })
                     }
-                    item { OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }) }
+                    OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") })
                 }
             },
             confirmButton = {

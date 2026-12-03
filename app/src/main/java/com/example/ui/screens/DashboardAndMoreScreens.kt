@@ -31,8 +31,10 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Tune
@@ -41,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -60,11 +63,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
+import com.example.domain.model.DueDateTracker
+import com.example.domain.model.IstClockUtils
 import com.example.ui.components.AllocationDonutChart
+import com.example.ui.components.DueDateStatusPill
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.components.MonthlyBarComparisonChart
 import com.example.ui.components.SectionMetricCard
@@ -78,6 +85,7 @@ import com.example.ui.navigation.HistoryRoute
 import com.example.ui.navigation.IncomeRoute
 import com.example.ui.navigation.NotificationsRoute
 import com.example.ui.navigation.PdfReportsRoute
+import com.example.ui.navigation.ProfileRoute
 import com.example.ui.navigation.RulesRoute
 import com.example.ui.navigation.SavingsRoute
 import com.example.ui.navigation.SimulatorRoute
@@ -86,10 +94,13 @@ import com.example.ui.theme.BrandEmeraldLight
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.viewmodel.DashboardUiState
+import java.time.LocalDate
+import java.time.ZonedDateTime
 
 @Composable
 fun DashboardScreen(
     state: DashboardUiState,
+    istNow: ZonedDateTime = IstClockUtils.nowIst(),
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectMonth: (String) -> Unit,
@@ -99,6 +110,7 @@ fun DashboardScreen(
     val fin = LocalFinanceColors.current
     val snap = state.currentSnapshot
     val prevSnap = state.previousSnapshot
+    val istDate = istNow.toLocalDate()
 
     val incomeTotal = snap?.expectedIncome ?: state.incomeEntries.sumOf { it.expectedAmount }
     val receivedTotal = snap?.actualReceivedIncome ?: state.incomeEntries.sumOf { it.actualReceivedAmount ?: 0.0 }
@@ -112,42 +124,152 @@ fun DashboardScreen(
     val walletCash = state.walletBalance.openingCashBalance + state.walletBalance.currentCashAdjustment
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("dashboard_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = strings.appTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${strings.appSubtitle} • Rule v${state.activeRuleSet.versionNumber}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.appTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${strings.appSubtitle} • Rule v${state.activeRuleSet.versionNumber}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    AssistChip(
+                        onClick = { onNavigate(AppSettingsRoute) },
+                        label = {
+                            Text(
+                                "${strings.handCashBalance.take(12)}: ${CurrencyUtils.formatRupees(walletCash)}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Cash", modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.testTag("wallet_cash_chip")
                     )
                 }
-                AssistChip(
-                    onClick = { onNavigate(AppSettingsRoute) },
-                    label = {
+
+                // Personal Profile Banner on Dashboard
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onNavigate(ProfileRoute) }
+                        .testTag("dashboard_profile_chip"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = strings.personalProfile,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = state.preferences.fullName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("dashboard_owner_name")
+                            )
+                        }
                         Text(
-                            "${strings.handCashBalance.take(12)}: ${CurrencyUtils.formatRupees(walletCash)}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            style = MaterialTheme.typography.labelMedium
+                            text = strings.profile,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Cash", modifier = Modifier.size(16.dp))
-                    },
-                    modifier = Modifier.testTag("wallet_cash_chip")
-                )
+                    }
+                }
+
+                // Live IST Date, Day & Time Card
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_ist_clock_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = strings.istTimezoneLabel,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "${IstClockUtils.formatWeekday(istDate.dayOfWeek, state.preferences.language)}, ${IstClockUtils.formatDateWithMonthAndYear(istDate, state.preferences.language)}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("dashboard_ist_date_text")
+                                )
+                                Text(
+                                    text = "${DateUtils.formatDisplay(istDate)} • ${strings.istTimezoneLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = IstClockUtils.formatLiveTime(istNow),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("dashboard_ist_time_text")
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -161,7 +283,26 @@ fun DashboardScreen(
             )
         }
 
-        if (deficit > 0.0) {
+        if (state.isLoading) {
+            item {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_loading_indicator")
+                )
+            }
+        }
+
+        state.errorMessage?.let { err ->
+            item {
+                WarningBanner(
+                    text = err,
+                    modifier = Modifier.testTag("dashboard_error_banner")
+                )
+            }
+        }
+
+        if (!state.isLoading && deficit > 0.0) {
             item {
                 WarningBanner("${strings.deficit}: ${CurrencyUtils.formatRupees(deficit)} — ${strings.insufficientFundsWarning}")
             }
@@ -352,49 +493,135 @@ fun DashboardScreen(
             }
         }
 
-        // Upcoming Payments
+        // Upcoming Payments (Sorted by Nearest Due Date with IST Status Tracking)
         item {
-            val upcoming = state.expenseOccurrences.filter { it.status == "PENDING" || it.status == "OVERDUE" }.take(5)
+            data class UpcomingDueItem(
+                val title: String,
+                val dateIso: String,
+                val parsedDate: LocalDate?,
+                val amount: Double,
+                val isIncome: Boolean,
+                val status: com.example.domain.model.DueDateStatus,
+                val route: Any
+            )
+
+            val upcomingExpenses = state.expenseOccurrences
+                .filter { it.status != "CANCELLED" && it.status != "PAID" }
+                .map { occ ->
+                    val status = DueDateTracker.evaluate(
+                        targetDateIso = occ.dueDateIso,
+                        isPaidOrReceived = occ.status == "PAID",
+                        isCancelled = occ.status == "CANCELLED",
+                        explicitOverdue = occ.status == "OVERDUE",
+                        todayIst = istDate
+                    )
+                    UpcomingDueItem(
+                        title = occ.title,
+                        dateIso = occ.dueDateIso,
+                        parsedDate = status.targetDate,
+                        amount = (occ.amountDue - occ.amountPaid).coerceAtLeast(0.0),
+                        isIncome = false,
+                        status = status,
+                        route = ExpenseRoute
+                    )
+                }
+
+            val upcomingIncomes = state.incomeEntries
+                .filter { it.status != "CANCELLED" && it.status != "RECEIVED" }
+                .map { inc ->
+                    val status = DueDateTracker.evaluate(
+                        targetDateIso = inc.expectedDateIso,
+                        isPaidOrReceived = inc.status == "RECEIVED",
+                        isCancelled = inc.status == "CANCELLED",
+                        explicitOverdue = false,
+                        todayIst = istDate
+                    )
+                    UpcomingDueItem(
+                        title = inc.sourceName,
+                        dateIso = inc.expectedDateIso,
+                        parsedDate = status.targetDate,
+                        amount = if (inc.isOverride && inc.actualReceivedAmount != null) inc.actualReceivedAmount else inc.expectedAmount,
+                        isIncome = true,
+                        status = status,
+                        route = IncomeRoute
+                    )
+                }
+
+            val upcoming = (upcomingExpenses + upcomingIncomes)
+                .sortedWith(compareBy<UpcomingDueItem> { it.parsedDate ?: LocalDate.MAX }.thenBy { it.dateIso })
+                .take(8)
+
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.testTag("dashboard_upcoming_card")
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(strings.upcomingPayments, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "View All",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { onNavigate(ExpenseRoute) }
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                strings.notifications,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.clickable { onNavigate(NotificationsRoute) }
+                            )
+                            Text(
+                                "View All",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onNavigate(ExpenseRoute) }
+                            )
+                        }
                     }
                     if (upcoming.isEmpty()) {
-                        Text("All expenses settled for this month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("All payments settled for this month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
-                        upcoming.forEach { occ ->
+                        upcoming.forEach { item ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigate(item.route) }
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(occ.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        "${DateUtils.formatDisplay(occ.dueDateIso)} • ${occ.status}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "${item.title} (${if (item.isIncome) strings.income else strings.expenses})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = DateUtils.formatDisplay(item.dateIso),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        DueDateStatusPill(
+                                            status = item.status,
+                                            language = state.preferences.language,
+                                            isIncome = item.isIncome
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    CurrencyUtils.formatRupees(occ.amountDue - occ.amountPaid),
+                                    CurrencyUtils.formatRupees(item.amount),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontFamily = JetBrainsMonoFontFamily,
-                                    color = fin.expense
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (item.isIncome) fin.income else fin.expense
                                 )
                             }
                         }
@@ -422,6 +649,7 @@ fun MoreHubScreen(
     )
 
     val entries = listOf(
+        HubEntry(strings.personalProfile, state.preferences.fullName, Icons.Default.Person, MaterialTheme.colorScheme.primary, ProfileRoute),
         HubEntry(strings.savings, "Rules 1–5 audit & cumulative tracker", Icons.Default.Savings, fin.savings, SavingsRoute),
         HubEntry(strings.extraExpenses, "Budget, ₹150 reserve & spendable", Icons.Default.ShoppingBag, fin.extra, ExtraExpenseRoute),
         HubEntry(strings.rulesAndSettings, "15 editable rules, IF/THEN & versions", Icons.Default.Tune, MaterialTheme.colorScheme.primary, RulesRoute),

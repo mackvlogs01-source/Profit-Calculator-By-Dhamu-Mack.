@@ -56,6 +56,7 @@ import com.example.ui.navigation.IncomeRoute
 import com.example.ui.navigation.MoreHubRoute
 import com.example.ui.navigation.NotificationsRoute
 import com.example.ui.navigation.PdfReportsRoute
+import com.example.ui.navigation.ProfileRoute
 import com.example.ui.navigation.RulesRoute
 import com.example.ui.navigation.SavingsRoute
 import com.example.ui.navigation.SimulatorRoute
@@ -72,12 +73,14 @@ import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PdfReportsScreen
 import com.example.ui.screens.PinLockScreen
+import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RulesAndSettingsScreen
 import com.example.ui.screens.SavingsManagerScreen
 import com.example.ui.screens.TransactionHistoryScreen
 import com.example.ui.theme.DhamuBudgetTheme
 import com.example.ui.viewmodel.DhamuViewModel
 import androidx.activity.compose.setContent
+import java.time.ZonedDateTime
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,6 +89,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val vm: DhamuViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
+            val istNow by vm.istNow.collectAsStateWithLifecycle()
             val isUnlocked by vm.isUnlocked.collectAsStateWithLifecycle()
             val pdfState by vm.pdfState.collectAsStateWithLifecycle()
             val statusMsg by vm.statusMessage.collectAsStateWithLifecycle()
@@ -121,6 +125,7 @@ class MainActivity : FragmentActivity() {
                     DhamuMainScaffold(
                         vm = vm,
                         state = state,
+                        istNow = istNow,
                         pdfState = pdfState,
                         statusMsg = statusMsg,
                         allIncomes = allIncomes,
@@ -145,6 +150,7 @@ private data class BottomTab(
 private fun DhamuMainScaffold(
     vm: DhamuViewModel,
     state: com.example.ui.viewmodel.DashboardUiState,
+    istNow: ZonedDateTime,
     pdfState: com.example.ui.viewmodel.PdfPreviewState,
     statusMsg: String?,
     allIncomes: List<com.example.data.local.IncomeEntryEntity>,
@@ -189,6 +195,7 @@ private fun DhamuMainScaffold(
         currentDest?.hasRoute<BackupRoute>() == true -> strings.backupRestore
         currentDest?.hasRoute<NotificationsRoute>() == true -> strings.notifications
         currentDest?.hasRoute<AppSettingsRoute>() == true -> strings.appSettings
+        currentDest?.hasRoute<ProfileRoute>() == true -> strings.personalProfile
         else -> strings.appTitle
     }
 
@@ -280,6 +287,7 @@ private fun DhamuMainScaffold(
                         composable<DashboardRoute> {
                             DashboardScreen(
                                 state = state,
+                                istNow = istNow,
                                 onPreviousMonth = { vm.shiftMonth(-1) },
                                 onNextMonth = { vm.shiftMonth(1) },
                                 onSelectMonth = { vm.selectMonth(it) },
@@ -295,6 +303,7 @@ private fun DhamuMainScaffold(
                         composable<IncomeRoute> {
                             IncomeManagerScreen(
                                 state = state,
+                                todayIst = istNow.toLocalDate(),
                                 onPreviousMonth = { vm.shiftMonth(-1) },
                                 onNextMonth = { vm.shiftMonth(1) },
                                 onSelectMonth = { vm.selectMonth(it) },
@@ -312,6 +321,7 @@ private fun DhamuMainScaffold(
                         composable<ExpenseRoute> {
                             ExpenseManagerScreen(
                                 state = state,
+                                todayIst = istNow.toLocalDate(),
                                 onPreviousMonth = { vm.shiftMonth(-1) },
                                 onNextMonth = { vm.shiftMonth(1) },
                                 onSelectMonth = { vm.selectMonth(it) },
@@ -418,6 +428,15 @@ private fun DhamuMainScaffold(
                                 onDisablePin = { vm.disablePin() },
                                 onSetBiometric = { vm.setBiometricEnabled(it) },
                                 onResetAllData = { vm.resetAllDataToDefaults() }
+                            )
+                        }
+                        composable<ProfileRoute> {
+                            ProfileScreen(
+                                state = state,
+                                istNow = istNow,
+                                onUpdateFullName = { vm.setFullName(it) },
+                                onToggleMasterNotifications = { vm.setMasterNotifications(it) },
+                                onNavigate = { navController.navigate(it) }
                             )
                         }
                     }

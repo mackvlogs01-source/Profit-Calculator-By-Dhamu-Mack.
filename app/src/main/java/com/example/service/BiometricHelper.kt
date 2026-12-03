@@ -7,9 +7,13 @@ import androidx.fragment.app.FragmentActivity
 
 object BiometricHelper {
     fun canAuthenticate(activity: FragmentActivity): Boolean {
-        val manager = BiometricManager.from(activity)
-        val res = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
-        return res == BiometricManager.BIOMETRIC_SUCCESS
+        return runCatching {
+            val manager = BiometricManager.from(activity)
+            val res = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            res == BiometricManager.BIOMETRIC_SUCCESS
+        }.onFailure { err ->
+            CrashLogger.recordError(activity, "BiometricHelper", "Biometric capability check failed", err)
+        }.getOrDefault(false)
     }
 
     fun authenticate(
@@ -20,24 +24,29 @@ object BiometricHelper {
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        val executor = ContextCompat.getMainExecutor(activity)
-        val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                super.onAuthenticationSucceeded(result)
-                onSuccess()
-            }
+        runCatching {
+            val executor = ContextCompat.getMainExecutor(activity)
+            val callback = object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    onSuccess()
+                }
 
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                super.onAuthenticationError(errorCode, errString)
-                onError(errString.toString())
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    onError(errString.toString())
+                }
             }
+            val prompt = BiometricPrompt(activity, executor, callback)
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setNegativeButtonText(negativeButtonText)
+                .build()
+            prompt.authenticate(info)
+        }.onFailure { err ->
+            CrashLogger.recordError(activity, "BiometricHelper", "Biometric prompt failed", err)
+            onError(err.localizedMessage ?: "Biometric unavailable")
         }
-        val prompt = BiometricPrompt(activity, executor, callback)
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setNegativeButtonText(negativeButtonText)
-            .build()
-        prompt.authenticate(info)
     }
 }

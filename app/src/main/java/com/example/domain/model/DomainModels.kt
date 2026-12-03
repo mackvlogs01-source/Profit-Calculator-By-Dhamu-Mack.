@@ -1,8 +1,12 @@
 package com.example.domain.model
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val displayName: String) {
@@ -207,5 +211,176 @@ object CurrencyUtils {
             }
         }
         return sb.reverse().toString() + "," + lastThree
+    }
+}
+
+enum class DueDateUrgency {
+    PAID,
+    UPCOMING,
+    DUE_SOON,
+    DUE_TODAY,
+    OVERDUE,
+    CANCELLED
+}
+
+data class DueDateStatus(
+    val urgency: DueDateUrgency,
+    val remainingDays: Long?,
+    val targetDate: LocalDate?
+)
+
+object IstClockUtils {
+    val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+    private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("hh:mm:ss a", Locale.ENGLISH)
+
+    fun nowIst(): ZonedDateTime = ZonedDateTime.now(IST_ZONE)
+
+    fun todayIst(): LocalDate = nowIst().toLocalDate()
+
+    fun formatWeekday(dayOfWeek: DayOfWeek, language: AppLanguage): String = when (language) {
+        AppLanguage.GUJARATI -> when (dayOfWeek) {
+            DayOfWeek.MONDAY -> "સોમવાર"
+            DayOfWeek.TUESDAY -> "મંગળવાર"
+            DayOfWeek.WEDNESDAY -> "બુધવાર"
+            DayOfWeek.THURSDAY -> "ગુરુવાર"
+            DayOfWeek.FRIDAY -> "શુક્રવાર"
+            DayOfWeek.SATURDAY -> "શનિવાર"
+            DayOfWeek.SUNDAY -> "રવિવાર"
+        }
+        AppLanguage.HINDI -> when (dayOfWeek) {
+            DayOfWeek.MONDAY -> "सोमवार"
+            DayOfWeek.TUESDAY -> "मंगलवार"
+            DayOfWeek.WEDNESDAY -> "बुधवार"
+            DayOfWeek.THURSDAY -> "गुरुवार"
+            DayOfWeek.FRIDAY -> "शुक्रवार"
+            DayOfWeek.SATURDAY -> "शनिवार"
+            DayOfWeek.SUNDAY -> "रविवार"
+        }
+        AppLanguage.ENGLISH -> when (dayOfWeek) {
+            DayOfWeek.MONDAY -> "Monday"
+            DayOfWeek.TUESDAY -> "Tuesday"
+            DayOfWeek.WEDNESDAY -> "Wednesday"
+            DayOfWeek.THURSDAY -> "Thursday"
+            DayOfWeek.FRIDAY -> "Friday"
+            DayOfWeek.SATURDAY -> "Saturday"
+            DayOfWeek.SUNDAY -> "Sunday"
+        }
+    }
+
+    fun formatMonthName(monthValue: Int, language: AppLanguage): String {
+        val monthNamesGu = listOf(
+            "જાન્યુઆરી", "ફેબ્રુઆરી", "માર્ચ", "એપ્રિલ", "મે", "જૂન",
+            "જુલાઈ", "ઓગસ્ટ", "સપ્ટેમ્બર", "ઓક્ટોબર", "નવેમ્બર", "ડિસેમ્બર"
+        )
+        val monthNamesHi = listOf(
+            "जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून",
+            "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"
+        )
+        val monthNamesEn = listOf(
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        )
+        val idx = (monthValue - 1).coerceIn(0, 11)
+        return when (language) {
+            AppLanguage.GUJARATI -> monthNamesGu[idx]
+            AppLanguage.HINDI -> monthNamesHi[idx]
+            AppLanguage.ENGLISH -> monthNamesEn[idx]
+        }
+    }
+
+    fun formatDateWithMonthAndYear(date: LocalDate, language: AppLanguage): String {
+        val day = date.dayOfMonth.toString().padStart(2, '0')
+        val monthName = formatMonthName(date.monthValue, language)
+        return "$day $monthName ${date.year}"
+    }
+
+    fun formatLiveTime(zdt: ZonedDateTime): String {
+        return "${zdt.withZoneSameInstant(IST_ZONE).format(TIME_FORMAT)} IST"
+    }
+}
+
+object DueDateTracker {
+    fun evaluate(
+        targetDateIso: String?,
+        isPaidOrReceived: Boolean,
+        isCancelled: Boolean = false,
+        explicitOverdue: Boolean = false,
+        todayIst: LocalDate = IstClockUtils.todayIst()
+    ): DueDateStatus {
+        val parsed = targetDateIso?.let { DateUtils.parseDisplayOrIso(it) }
+        if (isCancelled) {
+            return DueDateStatus(DueDateUrgency.CANCELLED, parsed?.let { ChronoUnit.DAYS.between(todayIst, it) }, parsed)
+        }
+        if (isPaidOrReceived) {
+            return DueDateStatus(DueDateUrgency.PAID, parsed?.let { ChronoUnit.DAYS.between(todayIst, it) }, parsed)
+        }
+        if (parsed == null) {
+            val urgency = if (explicitOverdue) DueDateUrgency.OVERDUE else DueDateUrgency.UPCOMING
+            return DueDateStatus(urgency, null, null)
+        }
+        val days = ChronoUnit.DAYS.between(todayIst, parsed)
+        val urgency = when {
+            days < 0L -> DueDateUrgency.OVERDUE
+            days == 0L -> DueDateUrgency.DUE_TODAY
+            days in 1L..3L -> DueDateUrgency.DUE_SOON
+            else -> DueDateUrgency.UPCOMING
+        }
+        return DueDateStatus(urgency, days, parsed)
+    }
+
+    fun formatBadgeLabel(
+        status: DueDateStatus,
+        language: AppLanguage,
+        isIncome: Boolean = false
+    ): String {
+        val days = status.remainingDays
+        return when (status.urgency) {
+            DueDateUrgency.PAID -> when (language) {
+                AppLanguage.GUJARATI -> if (isIncome) "મળેલ" else "ચૂકવેલ"
+                AppLanguage.HINDI -> if (isIncome) "प्राप्त" else "भुगतान किया"
+                AppLanguage.ENGLISH -> if (isIncome) "Received" else "Paid"
+            }
+            DueDateUrgency.CANCELLED -> when (language) {
+                AppLanguage.GUJARATI -> "રદ"
+                AppLanguage.HINDI -> "रद्द"
+                AppLanguage.ENGLISH -> "Cancelled"
+            }
+            DueDateUrgency.OVERDUE -> {
+                val overdueDays = kotlin.math.abs(days ?: 1L).coerceAtLeast(1L)
+                when (language) {
+                    AppLanguage.GUJARATI -> "$overdueDays દિવસ મુદત વીતી"
+                    AppLanguage.HINDI -> "$overdueDays दिन अतिदेय"
+                    AppLanguage.ENGLISH -> "Overdue by $overdueDays ${if (overdueDays == 1L) "day" else "days"}"
+                }
+            }
+            DueDateUrgency.DUE_TODAY -> when (language) {
+                AppLanguage.GUJARATI -> "આજે બાકી"
+                AppLanguage.HINDI -> "आज देय"
+                AppLanguage.ENGLISH -> "Due Today"
+            }
+            DueDateUrgency.DUE_SOON -> {
+                val d = (days ?: 1L).coerceAtLeast(1L)
+                when (language) {
+                    AppLanguage.GUJARATI -> "$d દિવસમાં બાકી"
+                    AppLanguage.HINDI -> "$d दिन में देय"
+                    AppLanguage.ENGLISH -> "Due in $d ${if (d == 1L) "day" else "days"}"
+                }
+            }
+            DueDateUrgency.UPCOMING -> {
+                if (days != null) {
+                    when (language) {
+                        AppLanguage.GUJARATI -> "$days દિવસ બાકી"
+                        AppLanguage.HINDI -> "$days दिन शेष"
+                        AppLanguage.ENGLISH -> "Upcoming • $days days"
+                    }
+                } else {
+                    when (language) {
+                        AppLanguage.GUJARATI -> "આગામી"
+                        AppLanguage.HINDI -> "आगामी"
+                        AppLanguage.ENGLISH -> "Upcoming"
+                    }
+                }
+            }
+        }
     }
 }

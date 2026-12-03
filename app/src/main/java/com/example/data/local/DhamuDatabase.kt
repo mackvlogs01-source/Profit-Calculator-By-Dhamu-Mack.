@@ -42,7 +42,10 @@ abstract class DhamuDatabase : RoomDatabase() {
                     context.applicationContext,
                     DhamuDatabase::class.java,
                     "dhamu_budget.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

@@ -58,6 +58,7 @@ import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
 import com.example.domain.model.ThemeMode
+import com.example.service.CrashLogger
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.DashboardUiState
 import java.time.LocalDate
@@ -347,10 +348,13 @@ fun AppSettingsScreen(
     onSetBiometric: (Boolean) -> Unit,
     onResetAllData: () -> Unit
 ) {
+    val context = LocalContext.current
     val strings = AppStrings.get(state.preferences.language)
     var startMonthTxt by remember(state.preferences.defaultStartMonth) { mutableStateOf(state.preferences.defaultStartMonth) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showCrashLogs by remember { mutableStateOf(false) }
+    var crashLogText by remember { mutableStateOf(CrashLogger.readLogs(context)) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -444,6 +448,50 @@ fun AppSettingsScreen(
                             Text("Biometric Unlock (Fingerprint / Face)")
                             Switch(checked = state.preferences.biometricEnabled, onCheckedChange = onSetBiometric)
                         }
+                    }
+                }
+            }
+        }
+
+        // Offline Diagnostics & Crash Logs
+        item {
+            Card(shape = RoundedCornerShape(18.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Diagnostics & Crash Logs", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (crashLogText.isBlank()) "No fatal crashes or runtime errors recorded."
+                        else "Local runtime error log available (${crashLogText.length} chars).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                crashLogText = CrashLogger.readLogs(context)
+                                showCrashLogs = !showCrashLogs
+                            },
+                            modifier = Modifier.weight(1f).testTag("toggle_crash_logs_button")
+                        ) {
+                            Text(if (showCrashLogs) "Hide Logs" else "View Logs")
+                        }
+                        if (crashLogText.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    CrashLogger.clearLogs(context)
+                                    crashLogText = ""
+                                    showCrashLogs = false
+                                },
+                                modifier = Modifier.weight(1f).testTag("clear_crash_logs_button")
+                            ) {
+                                Text("Clear Logs")
+                            }
+                        }
+                    }
+                    if (showCrashLogs && crashLogText.isNotBlank()) {
+                        Text(
+                            text = crashLogText.takeLast(3000),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = JetBrainsMonoFontFamily
+                        )
                     }
                 }
             }

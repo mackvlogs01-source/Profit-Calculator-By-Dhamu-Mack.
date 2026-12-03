@@ -4,7 +4,10 @@ import android.app.Application
 import com.example.data.local.DhamuDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.repository.FinanceRepository
+import com.example.service.CrashLogger
 import com.example.service.ReminderNotifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,15 +19,38 @@ class DhamuBudgetApp : Application() {
     val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(this) }
     val repository: FinanceRepository by lazy { FinanceRepository(database, settingsDataStore) }
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            CrashLogger.recordError(
+                this,
+                "DhamuAppScope",
+                "Uncaught application coroutine exception",
+                throwable
+            )
+        }
+    }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
-        ReminderNotifier.ensureChannel(this)
+        CrashLogger.install(this)
+        runCatching {
+            ReminderNotifier.ensureChannel(this)
+        }.onFailure { err ->
+            CrashLogger.recordError(this, "DhamuBudgetApp", "Failed to create notification channel", err)
+        }
+
         appScope.launch {
-            repository.ensureSeeded()
-            val prefs = settingsDataStore.preferences.first()
-            ReminderNotifier.schedulePeriodicReminders(this@DhamuBudgetApp, prefs.notificationsMasterEnabled)
+            try {
+                repository.ensureSeeded()
+                val prefs = settingsDataStore.preferences.first()
+                ReminderNotifier.schedulePeriodicReminders(this@DhamuBudgetApp, prefs.notificationsMasterEnabled)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                CrashLogger.recordError(this@DhamuBudgetApp, "DhamuBudgetApp", "Startup initialization failed", t)
+            }
         }
     }
 }

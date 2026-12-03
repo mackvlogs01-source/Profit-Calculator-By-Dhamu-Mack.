@@ -15,4 +15,5 @@ import kotlinx.serialization.Serializable
 @Serializable object BackupRoute
 @Serializable object NotificationsRoute
 @Serializable object AppSettingsRoute
+@Serializable object ProfileRoute
 @Serializable object MoreHubRoute
