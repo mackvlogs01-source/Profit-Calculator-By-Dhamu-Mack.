@@ -214,8 +214,28 @@ object CurrencyUtils {
     }
 }
 
+enum class ExpectedPaymentType {
+    EXPECTED_INCOME,
+    EXPECTED_EXPENSE
+}
+
+enum class ExpectedPaymentFrequency {
+    ONE_TIME,
+    DAILY,
+    WEEKLY,
+    MONTHLY,
+    CUSTOM
+}
+
+enum class ExpectedPaymentStatus {
+    PENDING,
+    PARTIAL,
+    COMPLETED
+}
+
 enum class DueDateUrgency {
     PAID,
+    PARTIAL,
     UPCOMING,
     DUE_SOON,
     DUE_TODAY,
@@ -305,22 +325,26 @@ object DueDateTracker {
         isPaidOrReceived: Boolean,
         isCancelled: Boolean = false,
         explicitOverdue: Boolean = false,
+        isPartial: Boolean = false,
         todayIst: LocalDate = IstClockUtils.todayIst()
     ): DueDateStatus {
         val parsed = targetDateIso?.let { DateUtils.parseDisplayOrIso(it) }
+        val days = parsed?.let { ChronoUnit.DAYS.between(todayIst, it) }
         if (isCancelled) {
-            return DueDateStatus(DueDateUrgency.CANCELLED, parsed?.let { ChronoUnit.DAYS.between(todayIst, it) }, parsed)
+            return DueDateStatus(DueDateUrgency.CANCELLED, days, parsed)
         }
         if (isPaidOrReceived) {
-            return DueDateStatus(DueDateUrgency.PAID, parsed?.let { ChronoUnit.DAYS.between(todayIst, it) }, parsed)
+            return DueDateStatus(DueDateUrgency.PAID, days, parsed)
+        }
+        if (isPartial) {
+            return DueDateStatus(DueDateUrgency.PARTIAL, days, parsed)
         }
         if (parsed == null) {
             val urgency = if (explicitOverdue) DueDateUrgency.OVERDUE else DueDateUrgency.UPCOMING
             return DueDateStatus(urgency, null, null)
         }
-        val days = ChronoUnit.DAYS.between(todayIst, parsed)
         val urgency = when {
-            days < 0L -> DueDateUrgency.OVERDUE
+            days!! < 0L -> DueDateUrgency.OVERDUE
             days == 0L -> DueDateUrgency.DUE_TODAY
             days in 1L..3L -> DueDateUrgency.DUE_SOON
             else -> DueDateUrgency.UPCOMING
@@ -331,14 +355,29 @@ object DueDateTracker {
     fun formatBadgeLabel(
         status: DueDateStatus,
         language: AppLanguage,
-        isIncome: Boolean = false
+        isIncome: Boolean = false,
+        useCompletedLabel: Boolean = false
     ): String {
         val days = status.remainingDays
         return when (status.urgency) {
             DueDateUrgency.PAID -> when (language) {
-                AppLanguage.GUJARATI -> if (isIncome) "મળેલ" else "ચૂકવેલ"
-                AppLanguage.HINDI -> if (isIncome) "प्राप्त" else "भुगतान किया"
-                AppLanguage.ENGLISH -> if (isIncome) "Received" else "Paid"
+                AppLanguage.GUJARATI -> if (useCompletedLabel) "પૂર્ણ" else if (isIncome) "મળેલ" else "ચૂકવેલ"
+                AppLanguage.HINDI -> if (useCompletedLabel) "पूर्ण" else if (isIncome) "प्राप्त" else "भुगतान किया"
+                AppLanguage.ENGLISH -> if (useCompletedLabel) "Completed" else if (isIncome) "Received" else "Paid"
+            }
+            DueDateUrgency.PARTIAL -> {
+                val suffix = when {
+                    days == null -> ""
+                    days < 0L -> " (${kotlin.math.abs(days)}d)"
+                    days == 0L -> " • ${when (language) { AppLanguage.GUJARATI -> "આજે"; AppLanguage.HINDI -> "आज"; AppLanguage.ENGLISH -> "Today" }}"
+                    else -> " • ${days}d"
+                }
+                val base = when (language) {
+                    AppLanguage.GUJARATI -> "આંશિક ચૂકવેલ"
+                    AppLanguage.HINDI -> "आंशिक भुगतान"
+                    AppLanguage.ENGLISH -> "Partially Paid"
+                }
+                "$base$suffix"
             }
             DueDateUrgency.CANCELLED -> when (language) {
                 AppLanguage.GUJARATI -> "રદ"

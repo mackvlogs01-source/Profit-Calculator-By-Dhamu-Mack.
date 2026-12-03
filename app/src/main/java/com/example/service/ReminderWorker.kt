@@ -98,6 +98,29 @@ class ReminderWorker(
                 }
             }
 
+            // Check Expected Payments due soon / today / overdue in IST
+            val expectedPayments = db.expectedPaymentDao().getAll().filter { it.status != "COMPLETED" }
+            if (expectedPayments.isNotEmpty() &&
+                (configs[NotificationType.UPCOMING_EXPENSE.id]?.enabled == true ||
+                    configs[NotificationType.UPCOMING_INCOME.id]?.enabled == true)
+            ) {
+                val dueOrOverdue = expectedPayments.filter { ep ->
+                    val d = DateUtils.parseDisplayOrIso(ep.expectedDateIso)
+                    d != null && !d.isAfter(today.plusDays(3))
+                }
+                if (dueOrOverdue.isNotEmpty()) {
+                    val remainingSum = dueOrOverdue.sumOf { (it.amount - it.paidAmount).coerceAtLeast(0.0) }
+                    val dueTodayCount = dueOrOverdue.count { DateUtils.parseDisplayOrIso(it.expectedDateIso) == today }
+                    val prefix = if (dueTodayCount > 0) "$dueTodayCount due today! " else ""
+                    ReminderNotifier.showNotification(
+                        applicationContext,
+                        1005,
+                        "Expected Payments Reminder",
+                        "$prefix${dueOrOverdue.size} expected payment(s) (${CurrencyUtils.formatRupees(remainingSum)} remaining)"
+                    )
+                }
+            }
+
             // Check Extra Expense Budget Limits
             val snap = db.snapshotDao().getSnapshot(monthKey)
             if (snap != null && configs[NotificationType.EXTRA_BUDGET_LIMIT.id]?.enabled == true) {

@@ -9,6 +9,7 @@ import com.example.DhamuBudgetApp
 import com.example.data.local.CancelledTiffinLogEntity
 import com.example.data.local.CustomRuleEntity
 import com.example.data.local.DatabaseSeeder
+import com.example.data.local.ExpectedPaymentEntity
 import com.example.data.local.ExpenseDefinitionEntity
 import com.example.data.local.ExpenseOccurrenceEntity
 import com.example.data.local.ExtraBudgetActionEntity
@@ -20,11 +21,13 @@ import com.example.data.local.MonthlySnapshotEntity
 import com.example.data.local.NotificationConfigEntity
 import com.example.data.local.UserPreferences
 import com.example.data.local.WalletBalanceEntity
+import com.example.domain.engine.ExpectedPaymentsSummary
 import com.example.domain.engine.FinancialRuleEngine
 import com.example.domain.engine.RuleValidationResult
 import com.example.domain.engine.SavingsCalculationResult
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.DateUtils
+import com.example.domain.model.ExpectedPaymentType
 import com.example.domain.model.ExpenseStatus
 import com.example.domain.model.IstClockUtils
 import com.example.domain.model.ThemeMode
@@ -84,7 +87,9 @@ data class DashboardUiState(
     val customRules: List<CustomRuleEntity> = emptyList(),
     val notificationConfigs: List<NotificationConfigEntity> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
-    val liveSavingsBreakdown: SavingsCalculationResult? = null
+    val liveSavingsBreakdown: SavingsCalculationResult? = null,
+    val expectedPayments: List<ExpectedPaymentEntity> = emptyList(),
+    val expectedSummary: ExpectedPaymentsSummary = ExpectedPaymentsSummary()
 )
 
 data class PdfPreviewState(
@@ -206,7 +211,11 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             repo.walletBalance,
             prefsStore.preferences,
             _isInitialized,
-            _errorMessage
+            _errorMessage,
+            repo.expectedPayments,
+            repo.allIncomeEntries,
+            repo.allExpenseOccurrences,
+            repo.allExtraExpenses
         )
     ) { arr ->
         val monthKey = arr[0] as String
@@ -236,6 +245,14 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
         val prefs = arr[13] as UserPreferences
         val initialized = arr[14] as Boolean
         val errorMsg = arr[15] as String?
+        @Suppress("UNCHECKED_CAST")
+        val expectedPayments = arr[16] as List<ExpectedPaymentEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allIncomes = arr[17] as List<IncomeEntryEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allExpenses = arr[18] as List<ExpenseOccurrenceEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allExtras = arr[19] as List<ExtraExpenseEntity>
 
         val currentSnap = snapshots.firstOrNull { it.monthKey == monthKey }
         val prevMonthKey = DateUtils.monthKey(DateUtils.parseMonthKey(monthKey).minusMonths(1))
@@ -256,6 +273,15 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             customRules = customRules,
             monthKey = monthKey,
             cancelledTiffins = currentSnap?.cancelledTiffins ?: 0
+        )
+        val expectedSummary = FinancialRuleEngine.calculateExpectedPaymentsSummary(
+            expectedPayments = expectedPayments,
+            allIncomeEntries = allIncomes,
+            allExpenseOccurrences = allExpenses,
+            allExtraExpenses = allExtras,
+            activeRuleSet = activeRule,
+            customRules = customRules,
+            monthKey = monthKey
         )
 
         DashboardUiState(
@@ -279,7 +305,9 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             customRules = customRules,
             notificationConfigs = notifs,
             preferences = prefs,
-            liveSavingsBreakdown = liveBreakdown
+            liveSavingsBreakdown = liveBreakdown,
+            expectedPayments = expectedPayments,
+            expectedSummary = expectedSummary
         )
     }.catch { throwable ->
         if (throwable is CancellationException) throw throwable
@@ -773,6 +801,59 @@ class DhamuViewModel(application: Application) : AndroidViewModel(application) {
             repo.ensureAndRecalculateMonth("2026-12")
             repo.ensureAndRecalculateMonth("2027-01")
             _statusMessage.value = "All data reset to default December 2026 & January 2027 records"
+        }
+    }
+
+    // ---- Expected Payments Management ----
+
+    fun saveExpectedPayment(item: ExpectedPaymentEntity) {
+        launchSafe {
+            repo.saveExpectedPayment(item)
+            _statusMessage.value = "Saved expected payment '${item.personOrName}'"
+        }
+    }
+
+    fun deleteExpectedPayment(item: ExpectedPaymentEntity) {
+        launchSafe {
+            repo.deleteExpectedPayment(item.id)
+            _statusMessage.value = "Deleted '${item.personOrName}'"
+        }
+    }
+
+    fun rescheduleExpectedPayment(item: ExpectedPaymentEntity, newDateIso: String) {
+        launchSafe {
+            repo.rescheduleExpectedPayment(item.id, newDateIso)
+            _statusMessage.value = "Rescheduled '${item.personOrName}' to ${DateUtils.formatDisplay(newDateIso)}"
+        }
+    }
+
+    fun markExpectedPaymentSettled(item: ExpectedPaymentEntity) {
+        launchSafe {
+            val settled = repo.settleExpectedPayment(
+                paymentId = item.id,
+                paymentDelta = null,
+                settlementDateIso = DateUtils.toIso(IstClockUtils.todayIst())
+            )
+            if (settled) {
+                _statusMessage.value = if (item.paymentType == ExpectedPaymentType.EXPECTED_INCOME.name) {
+                    "Marked '${item.personOrName}' as Received"
+                } else {
+                    "Marked '${item.personOrName}' as Paid"
+                }
+            }
+        }
+    }
+
+    fun recordExpectedPartialPayment(item: ExpectedPaymentEntity, partialAmount: Double) {
+        launchSafe {
+            val settled = repo.settleExpectedPayment(
+                paymentId = item.id,
+                paymentDelta = partialAmount,
+                settlementDateIso = DateUtils.toIso(IstClockUtils.todayIst())
+            )
+            if (settled) {
+                _statusMessage.value = "Recorded partial payment ₹${partialAmount.toInt()} for '${item.personOrName}'"
+            }
         }
     }
 

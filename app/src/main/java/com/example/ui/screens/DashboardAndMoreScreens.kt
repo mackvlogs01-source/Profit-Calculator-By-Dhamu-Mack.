@@ -22,11 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
@@ -42,6 +45,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -65,13 +69,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ExpectedPaymentEntity
 import com.example.domain.model.AppStrings
 import com.example.domain.model.CurrencyUtils
 import com.example.domain.model.DateUtils
 import com.example.domain.model.DueDateTracker
+import com.example.domain.model.ExpectedPaymentStatus
+import com.example.domain.model.ExpectedPaymentType
 import com.example.domain.model.IstClockUtils
 import com.example.ui.components.AllocationDonutChart
 import com.example.ui.components.DueDateStatusPill
+import com.example.ui.components.ExpectedPaymentFormDialog
 import com.example.ui.components.MonthYearSelectorBar
 import com.example.ui.components.MonthlyBarComparisonChart
 import com.example.ui.components.SectionMetricCard
@@ -79,6 +87,7 @@ import com.example.ui.components.WarningBanner
 import com.example.ui.navigation.AppSettingsRoute
 import com.example.ui.navigation.BackupRoute
 import com.example.ui.navigation.CalendarRoute
+import com.example.ui.navigation.ExpectedPaymentsRoute
 import com.example.ui.navigation.ExpenseRoute
 import com.example.ui.navigation.ExtraExpenseRoute
 import com.example.ui.navigation.HistoryRoute
@@ -104,7 +113,9 @@ fun DashboardScreen(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectMonth: (String) -> Unit,
-    onNavigate: (Any) -> Unit
+    onNavigate: (Any) -> Unit,
+    onSaveExpectedPayment: (ExpectedPaymentEntity) -> Unit = {},
+    onMarkExpectedSettled: (ExpectedPaymentEntity) -> Unit = {}
 ) {
     val strings = AppStrings.get(state.preferences.language)
     val fin = LocalFinanceColors.current
@@ -122,6 +133,29 @@ fun DashboardScreen(
     val remainingBal = snap?.remainingBalance ?: (incomeTotal - expenseTotal)
     val deficit = snap?.deficitAmount ?: if (remainingBal < 0) -remainingBal else 0.0
     val walletCash = state.walletBalance.openingCashBalance + state.walletBalance.currentCashAdjustment
+    val expectedSummary = state.expectedSummary
+    var showAddExpectedDialog by remember { mutableStateOf(false) }
+
+    val chronologicalExpectedIncome = remember(state.expectedPayments) {
+        state.expectedPayments
+            .filter {
+                it.paymentType == ExpectedPaymentType.EXPECTED_INCOME.name &&
+                    it.status != ExpectedPaymentStatus.COMPLETED.name
+            }
+            .sortedWith(compareBy<ExpectedPaymentEntity> {
+                DateUtils.parseDisplayOrIso(it.expectedDateIso) ?: LocalDate.MAX
+            }.thenBy { it.expectedDateIso })
+    }
+    val chronologicalExpectedExpenses = remember(state.expectedPayments) {
+        state.expectedPayments
+            .filter {
+                it.paymentType == ExpectedPaymentType.EXPECTED_EXPENSE.name &&
+                    it.status != ExpectedPaymentStatus.COMPLETED.name
+            }
+            .sortedWith(compareBy<ExpectedPaymentEntity> {
+                DateUtils.parseDisplayOrIso(it.expectedDateIso) ?: LocalDate.MAX
+            }.thenBy { it.expectedDateIso })
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -372,6 +406,128 @@ fun DashboardScreen(
             }
         }
 
+        // Prominent + Add Expected Payment CTA & Actual vs Projected Balances
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { showAddExpectedDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_add_expected_payment_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = strings.addExpectedPaymentCta.removePrefix("+ ").trim(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onNavigate(ExpectedPaymentsRoute) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("dashboard_manage_expected_button")
+                    ) {
+                        Icon(Icons.Default.EventRepeat, contentDescription = strings.expectedPayments, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.expectedPayments, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(ExpectedPaymentsRoute) }
+                        .testTag("dashboard_balances_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.expectedPayments,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Manage →",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(strings.currentActualBalanceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    CurrencyUtils.formatRupees(expectedSummary.currentActualBalance),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("dashboard_actual_balance_value")
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(strings.projectedFutureBalanceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    CurrencyUtils.formatRupees(expectedSummary.projectedFutureBalance),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (expectedSummary.projectedFutureBalance >= 0.0) fin.income else fin.expense,
+                                    modifier = Modifier.testTag("dashboard_projected_balance_value")
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(strings.totalExpectedIncomeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    CurrencyUtils.formatRupees(expectedSummary.totalExpectedIncome),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fin.income
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(strings.totalExpectedExpensesLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    CurrencyUtils.formatRupees(expectedSummary.totalExpectedExpenses),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fin.expense
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(strings.expectedSavingsLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    CurrencyUtils.formatRupees(expectedSummary.expectedSavings),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fin.savings
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 4 Primary Section Cards (2x2 Grid)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -428,6 +584,138 @@ fun DashboardScreen(
                         testTag = "dashboard_extra_card",
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // Separate Expected Income Section (Chronological)
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.testTag("dashboard_expected_income_section")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.expectedIncomeTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fin.income)
+                        Text(
+                            CurrencyUtils.formatRupees(expectedSummary.totalExpectedIncome),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = fin.income
+                        )
+                    }
+                    if (chronologicalExpectedIncome.isEmpty()) {
+                        Text(
+                            "No pending expected income. Tap + Add Expected Payment to schedule one.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        chronologicalExpectedIncome.take(4).forEach { ep ->
+                            val status = DueDateTracker.evaluate(
+                                targetDateIso = ep.expectedDateIso,
+                                isPaidOrReceived = ep.status == ExpectedPaymentStatus.COMPLETED.name,
+                                isPartial = ep.status == ExpectedPaymentStatus.PARTIAL.name,
+                                todayIst = istDate
+                            )
+                            val rem = (ep.amount - ep.paidAmount).coerceAtLeast(0.0)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigate(ExpectedPaymentsRoute) }
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(ep.personOrName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(DateUtils.formatDisplay(ep.expectedDateIso), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        DueDateStatusPill(status = status, language = state.preferences.language, isIncome = true, useCompletedLabel = true)
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                AssistChip(
+                                    onClick = { onMarkExpectedSettled(ep) },
+                                    label = { Text(CurrencyUtils.formatRupees(rem), fontFamily = JetBrainsMonoFontFamily) },
+                                    leadingIcon = { Icon(Icons.Default.Check, contentDescription = strings.markReceivedLabel, modifier = Modifier.size(16.dp)) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Separate Expected Expenses Section (Chronological)
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.testTag("dashboard_expected_expense_section")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.expectedExpenseTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fin.expense)
+                        Text(
+                            CurrencyUtils.formatRupees(expectedSummary.totalExpectedExpenses),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = fin.expense
+                        )
+                    }
+                    if (chronologicalExpectedExpenses.isEmpty()) {
+                        Text(
+                            "No pending expected expenses. Tap + Add Expected Payment to track one.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        chronologicalExpectedExpenses.take(4).forEach { ep ->
+                            val status = DueDateTracker.evaluate(
+                                targetDateIso = ep.expectedDateIso,
+                                isPaidOrReceived = ep.status == ExpectedPaymentStatus.COMPLETED.name,
+                                isPartial = ep.status == ExpectedPaymentStatus.PARTIAL.name,
+                                todayIst = istDate
+                            )
+                            val rem = (ep.amount - ep.paidAmount).coerceAtLeast(0.0)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigate(ExpectedPaymentsRoute) }
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(ep.personOrName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(DateUtils.formatDisplay(ep.expectedDateIso), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        DueDateStatusPill(status = status, language = state.preferences.language, isIncome = false, useCompletedLabel = true)
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                AssistChip(
+                                    onClick = { onMarkExpectedSettled(ep) },
+                                    label = { Text(CurrencyUtils.formatRupees(rem), fontFamily = JetBrainsMonoFontFamily) },
+                                    leadingIcon = { Icon(Icons.Default.Check, contentDescription = strings.markPaidLabel, modifier = Modifier.size(16.dp)) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -547,7 +835,28 @@ fun DashboardScreen(
                     )
                 }
 
-            val upcoming = (upcomingExpenses + upcomingIncomes)
+            val upcomingExpected = state.expectedPayments
+                .filter { it.status != ExpectedPaymentStatus.COMPLETED.name }
+                .map { ep ->
+                    val isInc = ep.paymentType == ExpectedPaymentType.EXPECTED_INCOME.name
+                    val status = DueDateTracker.evaluate(
+                        targetDateIso = ep.expectedDateIso,
+                        isPaidOrReceived = false,
+                        isPartial = ep.status == ExpectedPaymentStatus.PARTIAL.name,
+                        todayIst = istDate
+                    )
+                    UpcomingDueItem(
+                        title = ep.personOrName,
+                        dateIso = ep.expectedDateIso,
+                        parsedDate = status.targetDate,
+                        amount = (ep.amount - ep.paidAmount).coerceAtLeast(0.0),
+                        isIncome = isInc,
+                        status = status,
+                        route = ExpectedPaymentsRoute
+                    )
+                }
+
+            val upcoming = (upcomingExpenses + upcomingIncomes + upcomingExpected)
                 .sortedWith(compareBy<UpcomingDueItem> { it.parsedDate ?: LocalDate.MAX }.thenBy { it.dateIso })
                 .take(8)
 
@@ -575,7 +884,7 @@ fun DashboardScreen(
                                 "View All",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable { onNavigate(ExpenseRoute) }
+                                modifier = Modifier.clickable { onNavigate(ExpectedPaymentsRoute) }
                             )
                         }
                     }
@@ -630,6 +939,18 @@ fun DashboardScreen(
             }
         }
     }
+
+    if (showAddExpectedDialog) {
+        ExpectedPaymentFormDialog(
+            initialItem = null,
+            language = state.preferences.language,
+            onSave = {
+                onSaveExpectedPayment(it)
+                showAddExpectedDialog = false
+            },
+            onDismiss = { showAddExpectedDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -649,6 +970,7 @@ fun MoreHubScreen(
     )
 
     val entries = listOf(
+        HubEntry(strings.expectedPayments, "Expected income, expenses, partial & projected balance", Icons.Default.EventRepeat, MaterialTheme.colorScheme.primary, ExpectedPaymentsRoute),
         HubEntry(strings.personalProfile, state.preferences.fullName, Icons.Default.Person, MaterialTheme.colorScheme.primary, ProfileRoute),
         HubEntry(strings.savings, "Rules 1–5 audit & cumulative tracker", Icons.Default.Savings, fin.savings, SavingsRoute),
         HubEntry(strings.extraExpenses, "Budget, ₹150 reserve & spendable", Icons.Default.ShoppingBag, fin.extra, ExtraExpenseRoute),

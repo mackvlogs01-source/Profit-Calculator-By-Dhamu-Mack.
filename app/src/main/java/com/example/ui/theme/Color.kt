@@ -89,3 +89,9 @@ val OverdueDarkRedLight = Color(0xFF7F1D1D)
 val OverdueDarkRedContainerLight = Color(0xFFFECACA)
 val OverdueDarkRedDark = Color(0xFFEF4444)
 val OverdueDarkRedContainerDark = Color(0xFF3B0606)
+
+val DuePartialTealLight = Color(0xFF0F766E)
+val DuePartialTealContainerLight = Color(0xFFCCFBF1)
+val DuePartialTealDark = Color(0xFF2DD4BF)
+val DuePartialTealContainerDark = Color(0xFF134E4A)
+

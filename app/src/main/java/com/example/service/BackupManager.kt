@@ -8,6 +8,7 @@ import androidx.room.withTransaction
 import com.example.data.local.CancelledTiffinLogEntity
 import com.example.data.local.CustomRuleEntity
 import com.example.data.local.DhamuDatabase
+import com.example.data.local.ExpectedPaymentEntity
 import com.example.data.local.ExpenseDefinitionEntity
 import com.example.data.local.ExpenseOccurrenceEntity
 import com.example.data.local.ExtraBudgetActionEntity
@@ -39,7 +40,8 @@ data class DhamuBackupPayload(
     val extraBudgetActions: List<ExtraBudgetActionEntity> = emptyList(),
     val monthlySnapshots: List<MonthlySnapshotEntity> = emptyList(),
     val notificationConfigs: List<NotificationConfigEntity> = emptyList(),
-    val walletBalance: WalletBalanceEntity? = null
+    val walletBalance: WalletBalanceEntity? = null,
+    val expectedPayments: List<ExpectedPaymentEntity> = emptyList()
 )
 
 object BackupManager {
@@ -51,7 +53,7 @@ object BackupManager {
 
     suspend fun exportJsonString(db: DhamuDatabase): String {
         val payload = DhamuBackupPayload(
-            schemaVersion = 1,
+            schemaVersion = 2,
             exportedAtIso = DateUtils.toIso(LocalDate.now()),
             ruleSets = db.ruleSetDao().getAllRuleSets(),
             customRules = db.customRuleDao().getAll(),
@@ -64,7 +66,8 @@ object BackupManager {
             extraBudgetActions = db.extraExpenseDao().getAllActions(),
             monthlySnapshots = db.snapshotDao().getAllSnapshots(),
             notificationConfigs = db.notificationAndWalletDao().getNotificationConfigs(),
-            walletBalance = db.notificationAndWalletDao().getWalletBalance()
+            walletBalance = db.notificationAndWalletDao().getWalletBalance(),
+            expectedPayments = db.expectedPaymentDao().getAll()
         )
         return json.encodeToString(payload)
     }
@@ -86,6 +89,7 @@ object BackupManager {
                 db.snapshotDao().deleteAll()
                 db.notificationAndWalletDao().deleteAllConfigs()
                 db.notificationAndWalletDao().deleteAllWallets()
+                db.expectedPaymentDao().deleteAll()
 
                 payload.ruleSets.forEach { db.ruleSetDao().insertRuleSet(it) }
                 payload.customRules.forEach { db.customRuleDao().insert(it) }
@@ -99,8 +103,9 @@ object BackupManager {
                 payload.monthlySnapshots.forEach { db.snapshotDao().insertOrReplaceSnapshot(it) }
                 payload.notificationConfigs.forEach { db.notificationAndWalletDao().insertOrReplaceConfig(it) }
                 payload.walletBalance?.let { db.notificationAndWalletDao().insertOrReplaceWallet(it) }
+                payload.expectedPayments.forEach { db.expectedPaymentDao().insertOrReplace(it) }
             }
-            payload.monthlySnapshots.size + payload.incomeEntries.size + payload.expenseOccurrences.size
+            payload.monthlySnapshots.size + payload.incomeEntries.size + payload.expenseOccurrences.size + payload.expectedPayments.size
         }
     }
 
@@ -156,6 +161,22 @@ object BackupManager {
                     ex.amount.toString(),
                     ex.amount.toString(),
                     csvEscape(ex.notes)
+                ).joinToString(",")
+            )
+        }
+
+        db.expectedPaymentDao().getAll().forEach { ep ->
+            sb.appendLine(
+                listOf(
+                    if (ep.paymentType == "EXPECTED_INCOME") "Expected Income" else "Expected Expense",
+                    ep.monthKey,
+                    DateUtils.formatDisplay(ep.expectedDateIso),
+                    csvEscape(ep.personOrName),
+                    ep.frequency,
+                    ep.status,
+                    ep.amount.toString(),
+                    ep.paidAmount.toString(),
+                    csvEscape(ep.notes)
                 ).joinToString(",")
             )
         }

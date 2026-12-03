@@ -81,6 +81,18 @@ class DhamuStabilityAndroidTest {
         // Return to Dashboard and recreate Activity to verify lifecycle & DB reattach safety
         composeRule.onNodeWithTag("nav_dashboard").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("dashboard_add_expected_payment_button"))
+        composeRule.onNodeWithTag("dashboard_add_expected_payment_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("dashboard_balances_card"))
+        composeRule.onNodeWithTag("dashboard_balances_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("dashboard_manage_expected_button"))
+        composeRule.onNodeWithTag("dashboard_manage_expected_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("add_expected_payment_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("top_back_button").performClick()
+        composeRule.waitForIdle()
+
         composeRule.activityRule.scenario.recreate()
         composeRule.waitUntil(timeoutMillis = 15_000) {
             composeRule.onAllNodesWithTag("dashboard_income_card").fetchSemanticsNodes().isNotEmpty()

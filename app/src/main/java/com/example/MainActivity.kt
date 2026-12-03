@@ -49,6 +49,7 @@ import com.example.ui.navigation.AppSettingsRoute
 import com.example.ui.navigation.BackupRoute
 import com.example.ui.navigation.CalendarRoute
 import com.example.ui.navigation.DashboardRoute
+import com.example.ui.navigation.ExpectedPaymentsRoute
 import com.example.ui.navigation.ExpenseRoute
 import com.example.ui.navigation.ExtraExpenseRoute
 import com.example.ui.navigation.HistoryRoute
@@ -64,6 +65,7 @@ import com.example.ui.screens.AppLanguageStateWrapper
 import com.example.ui.screens.AppSettingsScreen
 import com.example.ui.screens.BackupAndRestoreScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.ExpectedPaymentsScreen
 import com.example.ui.screens.ExpenseManagerScreen
 import com.example.ui.screens.ExtraExpenseManagerScreen
 import com.example.ui.screens.FinancialSimulatorScreen
@@ -186,6 +188,7 @@ private fun DhamuMainScaffold(
         currentDest.hasRoute<MoreHubRoute>()
 
     val currentTitle = when {
+        currentDest?.hasRoute<ExpectedPaymentsRoute>() == true -> strings.expectedPayments
         currentDest?.hasRoute<SavingsRoute>() == true -> strings.savings
         currentDest?.hasRoute<ExtraExpenseRoute>() == true -> strings.extraExpenses
         currentDest?.hasRoute<CalendarRoute>() == true -> strings.calendar
@@ -297,7 +300,20 @@ private fun DhamuMainScaffold(
                                     } else {
                                         navController.navigate(route)
                                     }
-                                }
+                                },
+                                onSaveExpectedPayment = { vm.saveExpectedPayment(it) },
+                                onMarkExpectedSettled = { vm.markExpectedPaymentSettled(it) }
+                            )
+                        }
+                        composable<ExpectedPaymentsRoute> {
+                            ExpectedPaymentsScreen(
+                                state = state,
+                                todayIst = istNow.toLocalDate(),
+                                onSaveExpectedPayment = { vm.saveExpectedPayment(it) },
+                                onDeleteExpectedPayment = { vm.deleteExpectedPayment(it) },
+                                onRescheduleExpectedPayment = { item, newIso -> vm.rescheduleExpectedPayment(item, newIso) },
+                                onMarkSettled = { vm.markExpectedPaymentSettled(it) },
+                                onRecordPartial = { item, amt -> vm.recordExpectedPartialPayment(item, amt) }
                             )
                         }
                         composable<IncomeRoute> {

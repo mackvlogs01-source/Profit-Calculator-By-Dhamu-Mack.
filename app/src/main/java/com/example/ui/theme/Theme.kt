@@ -33,6 +33,8 @@ data class FinanceSectionColors(
     val dueTodayContainer: Color,
     val dueOverdue: Color,
     val dueOverdueContainer: Color,
+    val duePartial: Color,
+    val duePartialContainer: Color,
     val isDark: Boolean
 )
 
@@ -54,6 +56,8 @@ val LocalFinanceColors = staticCompositionLocalOf {
         dueTodayContainer = DueTodayRedContainerLight,
         dueOverdue = OverdueDarkRedLight,
         dueOverdueContainer = OverdueDarkRedContainerLight,
+        duePartial = DuePartialTealLight,
+        duePartialContainer = DuePartialTealContainerLight,
         isDark = false
     )
 }
@@ -133,6 +137,8 @@ fun DhamuBudgetTheme(
             dueTodayContainer = DueTodayRedContainerDark,
             dueOverdue = OverdueDarkRedDark,
             dueOverdueContainer = OverdueDarkRedContainerDark,
+            duePartial = DuePartialTealDark,
+            duePartialContainer = DuePartialTealContainerDark,
             isDark = true
         )
     } else {
@@ -153,6 +159,8 @@ fun DhamuBudgetTheme(
             dueTodayContainer = DueTodayRedContainerLight,
             dueOverdue = OverdueDarkRedLight,
             dueOverdueContainer = OverdueDarkRedContainerLight,
+            duePartial = DuePartialTealLight,
+            duePartialContainer = DuePartialTealContainerLight,
             isDark = false
         )
     }

@@ -245,3 +245,23 @@ data class WalletBalanceEntity(
     val note: String = "Original cash balance kept separate from monthly records",
     val updatedAtIso: String = "2026-12-02"
 )
+
+@Serializable
+@Entity(tableName = "expected_payments")
+data class ExpectedPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val paymentType: String, // EXPECTED_INCOME, EXPECTED_EXPENSE
+    val personOrName: String,
+    val amount: Double,
+    val paidAmount: Double = 0.0,
+    val expectedDateIso: String, // YYYY-MM-DD
+    val frequency: String = "ONE_TIME", // ONE_TIME, DAILY, WEEKLY, MONTHLY, CUSTOM
+    val customIntervalDays: Int = 7,
+    val status: String = "PENDING", // PENDING, PARTIAL, COMPLETED
+    val notes: String = "",
+    val completedAtIso: String? = null,
+    val settlementCount: Int = 0,
+    val monthKey: String, // YYYY-MM
+    val createdAtIso: String
+)
+

@@ -280,3 +280,31 @@ interface NotificationAndWalletDao {
     @Query("DELETE FROM wallet_balances")
     suspend fun deleteAllWallets()
 }
+
+@Dao
+interface ExpectedPaymentDao {
+    @Query("SELECT * FROM expected_payments ORDER BY expectedDateIso ASC, id ASC")
+    fun observeAll(): Flow<List<ExpectedPaymentEntity>>
+
+    @Query("SELECT * FROM expected_payments ORDER BY expectedDateIso ASC, id ASC")
+    suspend fun getAll(): List<ExpectedPaymentEntity>
+
+    @Query("SELECT * FROM expected_payments WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ExpectedPaymentEntity?
+
+    @Query("SELECT * FROM expected_payments WHERE paymentType = :type AND personOrName = :name AND expectedDateIso = :dateIso AND status != 'COMPLETED' LIMIT 1")
+    suspend fun findMatchingPending(type: String, name: String, dateIso: String): ExpectedPaymentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(item: ExpectedPaymentEntity): Long
+
+    @Update
+    suspend fun update(item: ExpectedPaymentEntity)
+
+    @Query("DELETE FROM expected_payments WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM expected_payments")
+    suspend fun deleteAll()
+}
+

@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 @Serializable object DashboardRoute
 @Serializable object IncomeRoute
 @Serializable object ExpenseRoute
+@Serializable object ExpectedPaymentsRoute
 @Serializable object SavingsRoute
 @Serializable object ExtraExpenseRoute
 @Serializable object RulesRoute

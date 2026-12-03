@@ -5,6 +5,7 @@ import com.example.data.local.CancelledTiffinLogEntity
 import com.example.data.local.CustomRuleEntity
 import com.example.data.local.DatabaseSeeder
 import com.example.data.local.DhamuDatabase
+import com.example.data.local.ExpectedPaymentEntity
 import com.example.data.local.ExpenseDefinitionEntity
 import com.example.data.local.ExpenseOccurrenceEntity
 import com.example.data.local.ExtraBudgetActionEntity
@@ -19,7 +20,11 @@ import com.example.data.local.WalletBalanceEntity
 import com.example.domain.engine.FinancialRuleEngine
 import com.example.domain.engine.RuleValidationResult
 import com.example.domain.model.DateUtils
+import com.example.domain.model.ExpectedPaymentFrequency
+import com.example.domain.model.ExpectedPaymentStatus
+import com.example.domain.model.ExpectedPaymentType
 import com.example.domain.model.ExpenseStatus
+import com.example.domain.model.IstClockUtils
 import com.example.domain.model.RuleScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -44,6 +49,7 @@ class FinanceRepository(
     val allSnapshots: Flow<List<MonthlySnapshotEntity>> = db.snapshotDao().observeAllSnapshots()
     val notificationConfigs: Flow<List<NotificationConfigEntity>> = db.notificationAndWalletDao().observeNotificationConfigs()
     val walletBalance: Flow<WalletBalanceEntity?> = db.notificationAndWalletDao().observeWalletBalance()
+    val expectedPayments: Flow<List<ExpectedPaymentEntity>> = db.expectedPaymentDao().observeAll()
 
     fun observeIncomeEntriesForMonth(monthKey: String): Flow<List<IncomeEntryEntity>> =
         db.incomeDao().observeEntriesForMonth(monthKey)
@@ -446,5 +452,181 @@ class FinanceRepository(
 
     suspend fun updateNotificationConfig(config: NotificationConfigEntity) {
         db.notificationAndWalletDao().insertOrReplaceConfig(config)
+    }
+
+    // ---- Expected Payments Management System ----
+
+    suspend fun saveExpectedPayment(item: ExpectedPaymentEntity): Long {
+        return monthMutex.withLock {
+            db.withTransaction {
+                val clampedPaid = item.paidAmount.coerceIn(0.0, item.amount.coerceAtLeast(0.0))
+                val derivedStatus = when {
+                    item.amount > 0.0 && (item.amount - clampedPaid) <= 0.01 -> ExpectedPaymentStatus.COMPLETED.name
+                    clampedPaid > 0.01 -> ExpectedPaymentStatus.PARTIAL.name
+                    else -> ExpectedPaymentStatus.PENDING.name
+                }
+                val normalized = item.copy(
+                    personOrName = item.personOrName.trim(),
+                    amount = item.amount.coerceAtLeast(0.0),
+                    paidAmount = clampedPaid,
+                    status = derivedStatus,
+                    customIntervalDays = item.customIntervalDays.coerceAtLeast(1),
+                    monthKey = item.expectedDateIso.take(7)
+                )
+                db.expectedPaymentDao().insertOrReplace(normalized)
+            }
+        }
+    }
+
+    suspend fun deleteExpectedPayment(id: Long) {
+        monthMutex.withLock {
+            db.withTransaction {
+                db.expectedPaymentDao().deleteById(id)
+            }
+        }
+    }
+
+    suspend fun rescheduleExpectedPayment(id: Long, newDateIso: String) {
+        monthMutex.withLock {
+            db.withTransaction {
+                val existing = db.expectedPaymentDao().getById(id) ?: return@withTransaction
+                db.expectedPaymentDao().update(
+                    existing.copy(
+                        expectedDateIso = newDateIso,
+                        monthKey = newDateIso.take(7)
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Atomically marks an expected payment as partially or fully Received/Paid.
+     * Creates exactly one actual IncomeEntry or ExpenseOccurrence per settlement step via unique dedupKey
+     * so repeated taps or concurrent calls never duplicate transactions.
+     */
+    suspend fun settleExpectedPayment(
+        paymentId: Long,
+        paymentDelta: Double? = null,
+        settlementDateIso: String = DateUtils.toIso(IstClockUtils.todayIst())
+    ): Boolean {
+        return monthMutex.withLock {
+            db.withTransaction {
+                val current = db.expectedPaymentDao().getById(paymentId) ?: return@withTransaction false
+                if (current.status == ExpectedPaymentStatus.COMPLETED.name) {
+                    return@withTransaction false
+                }
+                val remaining = (current.amount - current.paidAmount).coerceAtLeast(0.0)
+                if (remaining <= 0.01) {
+                    return@withTransaction false
+                }
+                val delta = (paymentDelta ?: remaining).coerceIn(0.0, remaining)
+                if (delta <= 0.01) {
+                    return@withTransaction false
+                }
+
+                val newPaid = (current.paidAmount + delta).coerceAtMost(current.amount)
+                val isNowComplete = (current.amount - newPaid) <= 0.01
+                val nextStep = current.settlementCount + 1
+                val dedupKey = "exp_settle_${current.id}_step_$nextStep"
+                val targetMonthKey = settlementDateIso.take(7)
+
+                val insertedRowId: Long = if (current.paymentType == ExpectedPaymentType.EXPECTED_INCOME.name) {
+                    db.incomeDao().insertEntryIgnore(
+                        IncomeEntryEntity(
+                            sourceId = 0L,
+                            sourceName = if (isNowComplete && nextStep == 1) {
+                                current.personOrName
+                            } else {
+                                "${current.personOrName} (Part #$nextStep)"
+                            },
+                            monthKey = targetMonthKey,
+                            expectedDateIso = current.expectedDateIso,
+                            receivedDateIso = settlementDateIso,
+                            expectedAmount = delta,
+                            actualReceivedAmount = delta,
+                            status = "RECEIVED",
+                            notes = current.notes,
+                            dedupKey = dedupKey
+                        )
+                    )
+                } else {
+                    db.expenseDao().insertOccurrenceIgnore(
+                        ExpenseOccurrenceEntity(
+                            definitionId = 0L,
+                            title = if (isNowComplete && nextStep == 1) {
+                                current.personOrName
+                            } else {
+                                "${current.personOrName} (Part #$nextStep)"
+                            },
+                            category = "Expected Payment",
+                            expenseType = if (current.frequency == ExpectedPaymentFrequency.ONE_TIME.name) "ONE_TIME" else "RECURRING",
+                            monthKey = targetMonthKey,
+                            originalMonthKey = current.monthKey,
+                            dueDateIso = current.expectedDateIso,
+                            amountDue = delta,
+                            amountPaid = delta,
+                            status = ExpenseStatus.PAID.name,
+                            paidDateIso = settlementDateIso,
+                            notes = current.notes,
+                            dedupKey = dedupKey
+                        )
+                    )
+                }
+
+                // If dedupKey already existed (-1L), abort without mutating expected payment or duplicating
+                if (insertedRowId == -1L) {
+                    return@withTransaction false
+                }
+
+                db.expectedPaymentDao().update(
+                    current.copy(
+                        paidAmount = if (isNowComplete) current.amount else newPaid,
+                        status = if (isNowComplete) ExpectedPaymentStatus.COMPLETED.name else ExpectedPaymentStatus.PARTIAL.name,
+                        completedAtIso = if (isNowComplete) settlementDateIso else null,
+                        settlementCount = nextStep
+                    )
+                )
+
+                // If recurring & now completed, schedule next cycle cleanly without duplicating
+                if (isNowComplete && current.frequency != ExpectedPaymentFrequency.ONE_TIME.name) {
+                    val nextDateIso = FinancialRuleEngine.advanceExpectedDate(
+                        currentDateIso = current.expectedDateIso,
+                        frequency = current.frequency,
+                        customIntervalDays = current.customIntervalDays
+                    )
+                    val existingNext = db.expectedPaymentDao().findMatchingPending(
+                        type = current.paymentType,
+                        name = current.personOrName,
+                        dateIso = nextDateIso
+                    )
+                    if (existingNext == null) {
+                        db.expectedPaymentDao().insertOrReplace(
+                            ExpectedPaymentEntity(
+                                id = 0L,
+                                paymentType = current.paymentType,
+                                personOrName = current.personOrName,
+                                amount = current.amount,
+                                paidAmount = 0.0,
+                                expectedDateIso = nextDateIso,
+                                frequency = current.frequency,
+                                customIntervalDays = current.customIntervalDays,
+                                status = ExpectedPaymentStatus.PENDING.name,
+                                notes = current.notes,
+                                completedAtIso = null,
+                                settlementCount = 0,
+                                monthKey = nextDateIso.take(7),
+                                createdAtIso = settlementDateIso
+                            )
+                        )
+                    }
+                }
+
+                val ruleSet = resolveRuleSetForMonth(targetMonthKey)
+                val custom = db.customRuleDao().getAll()
+                recalculateSnapshotInternal(targetMonthKey, ruleSet, custom, forceRecalculateLocked = false)
+                true
+            }
+        }
     }
 }

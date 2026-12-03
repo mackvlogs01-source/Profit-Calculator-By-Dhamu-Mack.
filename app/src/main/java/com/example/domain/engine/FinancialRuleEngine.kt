@@ -1,14 +1,19 @@
 package com.example.domain.engine
 
 import com.example.data.local.CustomRuleEntity
+import com.example.data.local.ExpectedPaymentEntity
 import com.example.data.local.ExpenseDefinitionEntity
 import com.example.data.local.ExpenseOccurrenceEntity
+import com.example.data.local.ExtraExpenseEntity
 import com.example.data.local.FinancialRuleSetEntity
 import com.example.data.local.IncomeEntryEntity
 import com.example.data.local.IncomeSourceEntity
 import com.example.domain.model.ConditionLogicalOp
 import com.example.domain.model.ConditionOperator
 import com.example.domain.model.DateUtils
+import com.example.domain.model.ExpectedPaymentFrequency
+import com.example.domain.model.ExpectedPaymentStatus
+import com.example.domain.model.ExpectedPaymentType
 import com.example.domain.model.ExpenseFrequency
 import com.example.domain.model.ExpenseType
 import com.example.domain.model.IncomeFrequency
@@ -47,6 +52,18 @@ data class SavingsCalculationResult(
 data class RuleValidationResult(
     val isValid: Boolean,
     val errors: List<String>
+)
+
+data class ExpectedPaymentsSummary(
+    val totalExpectedIncome: Double = 0.0,
+    val totalExpectedExpenses: Double = 0.0,
+    val actualReceivedIncome: Double = 0.0,
+    val actualPaidExpenses: Double = 0.0,
+    val currentActualBalance: Double = 0.0,
+    val projectedFutureBalance: Double = 0.0,
+    val expectedSavings: Double = 0.0,
+    val pendingIncomeCount: Int = 0,
+    val pendingExpenseCount: Int = 0
 )
 
 object FinancialRuleEngine {
@@ -682,5 +699,82 @@ object FinancialRuleEngine {
                 dedupKey = "inc_${source.id}_${iso}"
             )
         }
+    }
+
+    /**
+     * Computes Expected Income, Expected Expenses, Current Actual Balance, Projected Future Balance,
+     * and Expected Savings without ever counting pending/unpaid expected payments as actual transactions.
+     */
+    fun calculateExpectedPaymentsSummary(
+        expectedPayments: List<ExpectedPaymentEntity>,
+        allIncomeEntries: List<IncomeEntryEntity>,
+        allExpenseOccurrences: List<ExpenseOccurrenceEntity>,
+        allExtraExpenses: List<ExtraExpenseEntity>,
+        activeRuleSet: FinancialRuleSetEntity,
+        customRules: List<CustomRuleEntity> = emptyList(),
+        monthKey: String = "2026-12"
+    ): ExpectedPaymentsSummary {
+        val activePendingIncome = expectedPayments.filter {
+            it.paymentType == ExpectedPaymentType.EXPECTED_INCOME.name &&
+                it.status != ExpectedPaymentStatus.COMPLETED.name
+        }
+        val activePendingExpenses = expectedPayments.filter {
+            it.paymentType == ExpectedPaymentType.EXPECTED_EXPENSE.name &&
+                it.status != ExpectedPaymentStatus.COMPLETED.name
+        }
+
+        val totalExpectedInc = activePendingIncome.sumOf { (it.amount - it.paidAmount).coerceAtLeast(0.0) }
+        val totalExpectedExp = activePendingExpenses.sumOf { (it.amount - it.paidAmount).coerceAtLeast(0.0) }
+
+        // Only actual realized receipts & paid expenses count toward Current Actual Balance
+        val actualReceivedInc = allIncomeEntries
+            .filter { it.status != "CANCELLED" }
+            .sumOf { it.actualReceivedAmount ?: 0.0 }
+
+        val actualPaidOccs = allExpenseOccurrences
+            .filter { it.status != "CANCELLED" }
+            .sumOf { it.amountPaid }
+        val actualExtra = allExtraExpenses.sumOf { it.amount }
+        val actualPaidExp = actualPaidOccs + actualExtra
+
+        val currentActual = actualReceivedInc - actualPaidExp
+        val projectedFuture = currentActual + totalExpectedInc - totalExpectedExp
+
+        val savingsCalc = calculateSavings(
+            totalIncome = actualReceivedInc + totalExpectedInc,
+            totalExpenses = actualPaidExp + totalExpectedExp,
+            ruleSet = activeRuleSet,
+            customRules = customRules,
+            monthKey = monthKey,
+            cancelledTiffins = 0
+        )
+
+        return ExpectedPaymentsSummary(
+            totalExpectedIncome = totalExpectedInc,
+            totalExpectedExpenses = totalExpectedExp,
+            actualReceivedIncome = actualReceivedInc,
+            actualPaidExpenses = actualPaidExp,
+            currentActualBalance = currentActual,
+            projectedFutureBalance = projectedFuture,
+            expectedSavings = savingsCalc.finalSavings,
+            pendingIncomeCount = activePendingIncome.size,
+            pendingExpenseCount = activePendingExpenses.size
+        )
+    }
+
+    fun advanceExpectedDate(
+        currentDateIso: String,
+        frequency: String,
+        customIntervalDays: Int
+    ): String {
+        val current = DateUtils.parseDisplayOrIso(currentDateIso) ?: LocalDate.now()
+        val next = when (ExpectedPaymentFrequency.entries.firstOrNull { it.name == frequency }) {
+            ExpectedPaymentFrequency.DAILY -> current.plusDays(1)
+            ExpectedPaymentFrequency.WEEKLY -> current.plusWeeks(1)
+            ExpectedPaymentFrequency.MONTHLY -> current.plusMonths(1)
+            ExpectedPaymentFrequency.CUSTOM -> current.plusDays(customIntervalDays.coerceAtLeast(1).toLong())
+            else -> current
+        }
+        return DateUtils.toIso(next)
     }
 }
